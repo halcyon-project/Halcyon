@@ -196,7 +196,7 @@ Stored explicitly in `urn:lws:system`, never derived from a file mtime.
 
 - **Data resource** — a strong tag over the content digest, computed while streaming the upload.
 - **Container** — an opaque version counter bumped on every membership change. Because a listing carries
-  each member's `type`/`format`/`size`/`modified`, a member's own `PUT` changes the *parent's*
+  each member's `type`/`representations` (`format`, `size`)/`modified`, a member's own `PUT` changes the *parent's*
   representation — so a member content change bumps the whole ancestor chain (`sys:parent+`, the same
   walk ACP does), not just add/remove.
 - **Linkset** — its own counter, independent of the resource's content ETag.

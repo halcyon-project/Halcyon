@@ -35,7 +35,7 @@ can never collide with one.
 | any data resource | `GET HEAD OPTIONS PUT PATCH DELETE` | Read, replace, patch, delete (`PATCH` only on JSON) |
 | `{resource}.meta` | `GET HEAD OPTIONS PATCH` | RFC 9264 linkset (`application/linkset+json`); changing its `up` moves the resource |
 | `{resource}.acr` | `GET HEAD OPTIONS PUT` | ACP access-control resource (`text/turtle`); requires `Control` |
-| `{root}` with no `Accept`, a wildcard, or `application/lws+cid` | `GET HEAD` | Storage description; **public, no auth**. Naming a container format (`application/lws+json`, `ld+json`, `json`, `text/turtle`, `application/n-triples`, `application/n-quads`, `application/trig`, with or without a `profile`) reads the root container instead |
+| `{root}` with no `Accept`, a wildcard, `application/cid` or `application/lws+cid` | `GET HEAD` | Storage description; **public, no auth**. Naming a container format (`application/ld+json`, `lws+json`, `json`, `text/turtle`, `application/n-triples`, `application/n-quads`, `application/trig`, with or without a `profile`) reads the root container instead |
 | `/.description` | `GET HEAD OPTIONS` | The same description at a stable path; **public, no auth** |
 | `/.types/index` | `GET HEAD OPTIONS` | Paginated Type Index (ACP-filtered) |
 | `/.types/search` | `OPTIONS QUERY` | Type Search over a CNF filter. A **page link** of a result set additionally takes `GET HEAD` — it is a different URI, carrying the sealed filter |
@@ -68,9 +68,10 @@ mounted per storage whether or not the embedded authorization server runs:
 
 ### GET / HEAD
 
-- **Container** → a paginated listing. Canonical body is `application/lws+json` (`application/ld+json`
-  and `application/json` are the same bytes); Turtle, N-Triples, N-Quads and TriG are offered by
-  negotiation, all in the LWS profile (see [Content negotiation](#content-negotiation)). Requires
+- **Container** → a paginated listing. Canonical body is JSON-LD in the LWS profile, `application/ld+json; profile="https://www.w3.org/ns/lws/v1"`
+  (`application/lws+json`, the earlier drafts' name, and `application/json` are the same bytes); each data
+  resource member lists its `representations` (`format`, `size`); Turtle, N-Triples, N-Quads and TriG are
+  offered by negotiation, all in the LWS profile (see [Content negotiation](#content-negotiation)). Requires
   `Read`. `200`, or `304` if the conditional matches.
 - **Data resource** → the stored bytes with their stored media type. `Accept-Ranges: bytes` is
   advertised; a `Range` request yields `206` (or `416` if unsatisfiable). Data-resource `GET` **ignores
@@ -240,7 +241,7 @@ Per RFC 10008, on `/.types/search` only (else `405`). The body is a CNF filter i
 `application/lws-query+json`; a missing `Content-Type` → `400`, a wrong one → `415` (with
 `Accept-Query`). An empty group inside a filter key → `400`; a value that is not an absolute IRI →
 `400`; a filter past this server's complexity bound → `422`, never silently narrowed. A body with no
-keys matches everything the client may see. `Accept` must admit `lws+json` or `406`. Returns `200` with
+keys matches everything the client may see. `Accept` must admit JSON-LD, `lws+json` or `json`, or `406`. Returns `200` with
 a paginated `ContainerPage`.
 
 `QUERY` is the **only** way to run a search: w3c/lws-protocol#179 replaced the earlier `GET` and `POST`
@@ -272,7 +273,8 @@ representation — non-`text/turtle` `Accept` → `406`. See [security.md](secur
 ### The storage description
 
 A **W3C Controlled Identifier document** extended with the LWS vocabulary, served as
-`application/lws+cid`. **Public** (no authentication — a client must be able to learn how to
+`application/cid` (`application/lws+cid`, its name in the drafts before 23 November 2026, to a client that
+asks for it). **Public** (no authentication — a client must be able to learn how to
 authenticate), `Cache-Control: public, max-age=60` (short, because the webhook verification key is
 published in it).
 
@@ -280,8 +282,8 @@ Two URIs answer with it, from one responder:
 
 - **the storage URI** (`{root}`), which is what lws10-core requires — but that URI is also this
   storage's root container, so `Accept` decides: no `Accept`, a wildcard, a browser's default and
-  `application/lws+cid` get the description, and a request that names one of the container's own
-  formats (and not `application/lws+cid`) gets the root container's listing;
+  `application/cid` (or `application/lws+cid`) get the description, and a request that names one of the
+  container's own formats (and not a CID type) gets the root container's listing;
 - **`{root}.description`**, a stable path that predates the requirement and is kept for existing
   clients.
 
@@ -291,7 +293,7 @@ authorization server for a token to, and with the challenge's `resource_metadata
 discovery: nothing needs a hardcoded path. (The older `lws#storageDescription` relation is no longer a
 term of the vocabulary and is not emitted.)
 
-`application/lws+json` and `text/turtle` are also available by negotiation.
+`application/ld+json`, `application/json` and `text/turtle` are also available by negotiation.
 
 ```json
 {
@@ -306,8 +308,8 @@ term of the vocabulary and is not emitted.)
       "format": { "application/linkset+json": ["application/json-patch+json", "application/merge-patch+json"],
                   "application/json": ["application/json-patch+json", "application/merge-patch+json"] } },
     { "type": "https://www.w3.org/ns/lws#ContentNegotiation",
-      "source": "application/lws+json",
-      "target": ["application/ld+json", "application/json", "text/turtle", "application/n-triples",
+      "source": "application/ld+json; profile=\"https://www.w3.org/ns/lws/v1\"",
+      "target": ["application/lws+json", "application/json", "text/turtle", "application/n-triples",
                  "application/n-quads", "application/trig"] },
     { "type": "MoveResource",
       "appliesTo": ["DataResource", "Container"],
@@ -490,9 +492,9 @@ Other `Prefer` tokens are not honored (which the spec permits).
 
 | Type | Use |
 |---|---|
-| `application/lws+cid` | The storage description: a W3C Controlled Identifier document extended with the LWS vocabulary |
-| `application/lws+json` | Canonical container / index / search / subscription / sharing JSON; the one representation lws10-core requires of a container |
-| `application/ld+json`, `application/json` | The same bytes under another label. No longer required equivalents (w3c/lws-protocol#253 removed the equivalence); `application/ld+json; profile="https://www.w3.org/ns/lws/v1"` asks for a container in the LWS profile |
+| `application/cid` | The storage description: a W3C Controlled Identifier document extended with the LWS vocabulary (`application/lws+cid` before 23 November 2026, still answered when asked for) |
+| `application/ld+json; profile="https://www.w3.org/ns/lws/v1"` | Canonical container / index / search / subscription / sharing / notification JSON-LD; the one representation lws10-core requires of a container (w3c/lws-protocol#307) |
+| `application/lws+json`, `application/json` | The same bytes under another label: the earlier drafts' name for the JSON-LD, and plain JSON |
 | `text/turtle` | RDF serialization of **any** LWS JSON document (containers in the LWS profile; storage description, type index/search, subscriptions, sharing best-effort); ACR representation |
 | `application/n-triples`, `application/n-quads`, `application/trig` | The same RDF as Turtle, in those syntaxes (N-Quads and TriG write it as the default graph) |
 | `application/linkset+json` | Linkset (RFC 9264) |
@@ -504,39 +506,42 @@ Other `Prefer` tokens are not honored (which the spec permits).
 
 ## Content negotiation
 
-- **Every LWS JSON document** (containers, the type index, search pages, subscriptions, access requests
-  and grants; `http/Negotiation`) — offered as `application/lws+json`, `application/ld+json` and
+- **Every LWS document** (containers, the type index, search pages, subscriptions, access requests
+  and grants; `http/Negotiation`) — offered as JSON-LD in the LWS profile, `application/lws+json` and
   `application/json` (the same bytes) and as its RDF in Turtle, N-Triples, N-Quads and TriG. The choice
   is RFC 9110 §12.5.1's: each representation takes the quality of the **most specific** range that
   matches it (a range with a `profile` parameter is more specific than the same range without one),
-  `q=0` refuses, the highest quality wins, and the server's order breaks a tie — `lws+json`, `ld+json`,
+  `q=0` refuses, the highest quality wins, and the server's order breaks a tie — `ld+json`, `lws+json`,
   `json`, Turtle, N-Triples, N-Quads, TriG. So an absent `Accept`, `*/*`, `application/*` and a browser's
-  default get `application/lws+json`, and `Accept: text/turtle, application/lws+json;q=0.5` gets Turtle
+  default get JSON-LD in the LWS profile, a client of the earlier drafts that asks for
+  `application/lws+json` gets it under that name, and `Accept: text/turtle, application/ld+json;q=0.5` gets Turtle
   (until the drafts of 19 October 2026 Turtle was withheld from any client that would take a JSON type,
   whatever the q-values). An `Accept` that matches none → `406`.
-- **The LWS profile** (w3c/lws-protocol#253) — `https://www.w3.org/ns/lws/v1` identifies it, and a
-  representation conforms when its RDF is isomorphic to the `application/lws+json` representation of the
-  same container state and page, read as JSON-LD. **Every container representation here is in it**: the
-  JSON forms are that document, and the RDF is that document read back as JSON-LD 1.1 (Jena's Titanium
+- **The LWS profile** (w3c/lws-protocol#253, #307) — `https://www.w3.org/ns/lws/v1` identifies it; a
+  JSON-LD document conforms when it is compacted with the LWS context, and a container in another RDF media
+  type when its RDF is isomorphic to the JSON-LD of the same container state and page. **Every LWS
+  document's JSON-LD here is in it**, and its `Content-Type` always names it. **Every container
+  representation is in it**: the JSON forms are that document, and the RDF is that document read back as JSON-LD 1.1 (Jena's Titanium
   reader) with a bundled copy of the Working Group's context and a document loader that serves only that
   copy — isomorphic by construction, page by page. A range is honoured whether or not it asks for the
-  profile; the `Content-Type` names it (`application/ld+json; profile="https://www.w3.org/ns/lws/v1"`,
-  `text/turtle; profile="…"`, …) exactly when the range that selected the type asked for it. A range
+  profile; an RDF syntax's `Content-Type` names it (`text/turtle; profile="…"`, …) exactly when the range
+  that selected the type asked for it. A range
   whose `profile` lists only other URIs (JSON-LD's `…/json-ld#compacted`, say) asks for something this
-  storage cannot produce, so it matches nothing and the client's other ranges decide. The profile is
+  storage cannot produce, so it matches nothing and the client's other ranges decide. Isomorphism is
   defined for containers only, so for the type index, a search page, a single subscription or grant a
-  range carrying a `profile` matches nothing.
+  range asking for an RDF syntax in the profile matches nothing.
 - **Their RDF** — a container's is the profile RDF above; the other documents' RDF is `LwsRdf`'s
   best-effort term mapping (core LWS/ActivityStreams/schema.org terms exact; the storage description's
   security / Dublin Core / LDP terms and a grant's ODRL terms mapped to those vocabularies; anything
   unmapped in the `lws:` namespace — the JSON stays canonical). Each RDF syntax is its own
   representation with its own entity tag (`-ttl`, `-nt`, `-nq`, `-trig`); each `304`s only against its
   own tag; `Vary: Accept` keys the rest.
-- **The storage description** — labeled `application/lws+cid` by default (the type lws10-core requires
-  of a response to the storage URI), or `lws+json`/`ld+json`/`json` when one of those is asked for by
-  name, or `text/turtle`. An `Accept` admitting none of them → `406`. At the storage URI, the
-  description is the answer to no `Accept`, a wildcard, a browser's default and `application/lws+cid`;
-  a request naming one of a container's formats, and not `application/lws+cid`, gets the root container.
+- **The storage description** — labeled `application/cid` by default (the type lws10-core requires
+  of a response to the storage URI), or `lws+cid`/`lws+json`/`ld+json`/`json` when one of those is asked
+  for by name, or `text/turtle`. An `Accept` admitting none of them → `406`. At the storage URI, the
+  description is the answer to no `Accept`, a wildcard, a browser's default and `application/cid` (or
+  `application/lws+cid`); a request naming one of a container's formats, and not a CID type, gets the
+  root container.
 - **Linksets** — single representation `application/linkset+json`; else `406`.
 - **ACRs** — single representation `text/turtle`; else `406`.
 - **Data-resource content** — no negotiation; served as the stored media type (it is opaque bytes, not

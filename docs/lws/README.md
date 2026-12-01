@@ -56,8 +56,10 @@ a file into the folder and it appears as a resource within a second or two. See
 ## What it does
 
 - Full CRUD on data resources and containers (`GET`/`HEAD`/`OPTIONS`/`POST`/`PUT`/`PATCH`/`DELETE`/`QUERY`)
-- Content negotiation: every LWS JSON document serves `application/lws+json` (canonical) and its RDF in
-  Turtle, N-Triples, N-Quads and TriG; containers in the LWS profile, isomorphic to the lws+json
+- Content negotiation: every LWS document serves JSON-LD in the LWS profile
+  (`application/ld+json; profile="https://www.w3.org/ns/lws/v1"`, canonical; `application/lws+json` for a
+  client of the earlier drafts) and its RDF in Turtle, N-Triples, N-Quads and TriG; containers in the LWS
+  profile, isomorphic to the JSON-LD
 - Conditional requests: strong `ETag`s, `If-Match`/`If-None-Match`/`If-Modified-Since`, compare-and-swap
   writes (`412`), unconditional ones allowed as lws10-core allows them
 - Byte ranges on data resources (`206`/`416`)
@@ -86,7 +88,7 @@ TOK=$(curl -sk "$SITE/auth/realms/Halcyon/protocol/openid-connect/token" \
   -d username=alice -d password=secret | jq -r .access_token)
 
 # 2. Discover the storage (the storage URI answers with its description; .description also works)
-curl -sk "$SITE/W3Clws/" -H "Accept: application/lws+cid" | jq .type   # -> "Storage"
+curl -sk "$SITE/W3Clws/" -H "Accept: application/cid" | jq .type   # -> "Storage"
 
 # 2b. …or go the conformant route: the 401 challenge points at the resource's protected resource
 #     metadata (RFC 9728), which names the authorization server, whose metadata names the token
