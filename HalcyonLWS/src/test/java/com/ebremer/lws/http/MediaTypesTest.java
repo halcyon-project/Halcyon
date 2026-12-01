@@ -111,6 +111,9 @@ class MediaTypesTest {
         assertTrue(MediaTypes.prefersStorageDescription(""));
         assertTrue(MediaTypes.prefersStorageDescription("*/*"));
         assertTrue(MediaTypes.prefersStorageDescription("text/html,application/xhtml+xml,*/*;q=0.8"));
+        assertTrue(MediaTypes.prefersStorageDescription("application/cid"));
+        assertTrue(MediaTypes.prefersStorageDescription(
+                "application/cid, application/lws+cid;q=0.9, application/ld+json;q=0.8, application/json;q=0.7"));
         assertTrue(MediaTypes.prefersStorageDescription("application/lws+cid"));
         assertTrue(MediaTypes.prefersStorageDescription(
                 "application/lws+cid, application/lws+json;q=0.5"));
@@ -125,11 +128,17 @@ class MediaTypesTest {
                 "application/ld+json; profile=\"https://www.w3.org/ns/lws/v1\""));
     }
 
+    /** w3c/lws-protocol#306: CID 1.0's media type; the earlier drafts' name to a client that asks. */
     @Test
-    void theDescriptionIsLabelledLwsCidUnlessAnotherFormIsAskedForByName() {
-        assertEquals(MediaTypes.LWS_CID, MediaTypes.negotiateDescription(null));
-        assertEquals(MediaTypes.LWS_CID, MediaTypes.negotiateDescription("*/*"));
+    void theDescriptionIsLabelledCidUnlessAnotherFormIsAskedForByName() {
+        assertEquals(MediaTypes.CID, MediaTypes.negotiateDescription(null));
+        assertEquals(MediaTypes.CID, MediaTypes.negotiateDescription("*/*"));
+        assertEquals(MediaTypes.CID, MediaTypes.negotiateDescription("application/cid"));
+        assertEquals(MediaTypes.CID, MediaTypes.negotiateDescription(
+                "application/cid, application/lws+cid;q=0.9, application/ld+json;q=0.8"));
         assertEquals(MediaTypes.LWS_CID, MediaTypes.negotiateDescription("application/lws+cid"));
+        assertEquals(MediaTypes.LWS_CID, MediaTypes.negotiateDescription(
+                "application/lws+cid, application/ld+json;q=0.9, application/json;q=0.8"));
         assertEquals(MediaTypes.LWS_JSON, MediaTypes.negotiateDescription("application/lws+json"));
         assertEquals(MediaTypes.LD_JSON, MediaTypes.negotiateDescription("application/ld+json"));
         assertEquals(MediaTypes.JSON, MediaTypes.negotiateDescription("application/json"));
@@ -138,6 +147,7 @@ class MediaTypesTest {
     @Test
     void theDescriptionIsOfferedInEveryFormItIsSerializableAs() {
         assertTrue(MediaTypes.admitsStorageDescription(null));
+        assertTrue(MediaTypes.admitsStorageDescription("application/cid"));
         assertTrue(MediaTypes.admitsStorageDescription("application/lws+cid"));
         assertTrue(MediaTypes.admitsStorageDescription("application/lws+json"));
         assertTrue(MediaTypes.admitsStorageDescription("text/turtle"));

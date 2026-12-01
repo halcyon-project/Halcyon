@@ -65,7 +65,7 @@ public class LwsAccessTools {
 
         String doc = accessRequestJson(cidUrl, resource, requested);
         LwsClient.Result r = caller.lwsClient().post(cfg.accessRequestsUri(), null,
-                "application/lws+json", doc.getBytes(StandardCharsets.UTF_8), false);
+                "application/ld+json; profile=\"https://www.w3.org/ns/lws/v1\"", doc.getBytes(StandardCharsets.UTF_8), false);
         if (r.status() == 201) {
             return Json.createObjectBuilder()
                     .add("resource", resource)

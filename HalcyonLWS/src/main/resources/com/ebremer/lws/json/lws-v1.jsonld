@@ -20,14 +20,22 @@
                 "@protected": true,
                 "id": "@id",
                 "type": "@type",
-                "format": "http://purl.org/dc/terms/format",
+                "representations": {
+                    "@id": "https://www.w3.org/ns/lws#representations",
+                    "@context": {
+                        "@protected": true,
+                        "id": "@id",
+                        "type": "@type",
+                        "format": "http://purl.org/dc/terms/format",
+                        "size": {
+                            "@id": "http://schema.org/size",
+                            "@type": "http://www.w3.org/2001/XMLSchema#long"
+                        }
+                    }
+                },
                 "modified": {
                     "@id": "http://purl.org/dc/terms/modified",
                     "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
-                },
-                "size": {
-                    "@id": "http://schema.org/size",
-                    "@type": "http://www.w3.org/2001/XMLSchema#long"
                 }
             }
         },

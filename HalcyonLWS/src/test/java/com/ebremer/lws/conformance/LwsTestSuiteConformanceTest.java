@@ -111,6 +111,7 @@ class LwsTestSuiteConformanceTest {
     private static final String REL_STORAGE = LWS + "storage";
     private static final String LWS_JSON = "application/lws+json";
     private static final String LWS_CID = "application/lws+cid";
+    private static final String CID = "application/cid";
     private static final String LINKSET_JSON = "application/linkset+json";
 
     private static final String SHOPPING_LIST = """
@@ -246,8 +247,9 @@ class LwsTestSuiteConformanceTest {
 
     /**
      * Not a suite entry: Touchstone's {@code discovery-storage-description-default-media-type}.
-     * "Requests for the storage URI MUST return ... a media type of {@code application/lws+cid},
-     * unless content negotiation requires a different format": with no {@code Accept}, or only a
+     * "Requests for the storage URI MUST return ... a media type of {@code application/cid}, unless
+     * content negotiation requires a different format" ({@code application/lws+cid} before
+     * w3c/lws-protocol#306): with no {@code Accept}, or only a
      * wildcard, the storage URI answers with the description, to anyone. Naming a container format
      * is what reads the root container instead.
      */
@@ -256,7 +258,7 @@ class LwsTestSuiteConformanceTest {
         for (Map<String, String> h : List.of(Map.<String, String>of(), Map.of("Accept", "*/*"))) {
             Res r = send("GET", "/alice/", null, h, null);
             assertEquals(200, r.status(), h + ": " + r.text());
-            assertEquals(LWS_CID, r.mediaType(), h.toString());
+            assertEquals(CID, r.mediaType(), h.toString());
             assertEquals(STORAGE, r.json().getString("id"));
         }
 
@@ -351,9 +353,12 @@ class LwsTestSuiteConformanceTest {
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("shoppinglist.txt is not among the items"));
         assertTrue(hasType(item, "DataResource"), "type DataResource: " + item);
-        assertEquals("text/plain", item.getString("format").split(";")[0].trim());
+        // w3c/lws-protocol#277: the member describes its representation, the one it is stored in.
+        JsonObject representation = item.getJsonArray("representations").getJsonObject(0);
+        assertEquals("text/plain", representation.getString("format").split(";")[0].trim());
         assertEquals(SHOPPING_LIST.getBytes(StandardCharsets.UTF_8).length,
-                item.getJsonNumber("size").intValue());
+                representation.getJsonNumber("size").intValue());
+        assertFalse(item.containsKey("format"), "no format of its own since #277: " + item);
         Instant.parse(item.getString("modified"));
     }
 
@@ -403,7 +408,10 @@ class LwsTestSuiteConformanceTest {
         }
     }
 
-    /** The profile is named when it is asked for, and the RDF is the same either way. */
+    /**
+     * An RDF syntax names the profile when it is asked for, JSON-LD always (it is the profile's own
+     * form, w3c/lws-protocol#307), and the RDF is the same either way.
+     */
     @Test
     void theProfileIsNamedOnlyWhenAskedFor() throws Exception {
         String path = "/alice/profile/";
@@ -415,7 +423,11 @@ class LwsTestSuiteConformanceTest {
             assertEquals(200, r.status(), type + ": " + r.text());
             assertEquals(type, r.mediaType());
             String ct = r.header("Content-Type").orElseThrow();
-            assertFalse(ct.contains("profile"), "not asked for, so not named: " + ct);
+            if (type.equals("application/ld+json")) {
+                assertTrue(ct.contains("profile=\"https://www.w3.org/ns/lws/v1\""), "JSON-LD always names it: " + ct);
+            } else {
+                assertFalse(ct.contains("profile"), "not asked for, so not named: " + ct);
+            }
             assertTrue(IsoMatcher.isomorphic(expected, rdf(r)), type);
         }
     }
@@ -1327,7 +1339,7 @@ class LwsTestSuiteConformanceTest {
     }
 
     /**
-     * lws10-core §Token Validation, since #256: "Verify the {@code aud} claim includes the URI of
+     * lws10-oauth §Token Validation, since #256: "Verify the {@code aud} claim includes the URI of
      * the storage" — a token whose {@code aud} names this storage among other values is accepted;
      * the drafts before required exactly one value.
      */
@@ -1408,7 +1420,7 @@ class LwsTestSuiteConformanceTest {
     // --- Assertions ---------------------------------------------------------
 
     /**
-     * lws10-core §Authorization Server Discovery (since #256): a 401 carries a {@code Bearer}
+     * lws10-oauth §Authorization Server Discovery (since #256): a 401 carries a {@code Bearer}
      * challenge whose {@code resource_metadata} is the URL of the protected resource metadata for the
      * requested resource, and a {@code Link} to the storage. A client then checks (§Discovery
      * Validation by a Client) that the URL has the requested URI's scheme and authority and that the

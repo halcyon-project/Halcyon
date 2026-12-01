@@ -15,7 +15,7 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Validates an RFC 9068 access token issued by this deployment's authorization server, as
- * lws10-core §Token Validation by a Storage Server requires.
+ * lws10-oauth §Token Validation by a Storage Server requires.
  *
  * <p>This is the baseline credential a storage accepts: an {@code at+jwt} whose {@code aud} names
  * the storage, obtained by exchanging an authentication credential at the token endpoint.

@@ -35,19 +35,26 @@ class NegotiationTest {
         assertEquals(406, p.status());
     }
 
+    /** w3c/lws-protocol#307: JSON-LD in the LWS profile is every LWS document's media type. */
     @Test
-    void lwsJsonIsTheDefault() {
+    void jsonLdInTheProfileIsTheDefault() {
         for (String accept : new String[] {null, "", " ", "*/*", "application/*", "*",
                 "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}) {
-            assertVariant(MediaTypes.LWS_JSON, false, container(accept));
-            assertVariant(MediaTypes.LWS_JSON, false, Negotiation.document(accept));
+            assertVariant(MediaTypes.LD_JSON, true, container(accept));
+            assertVariant(MediaTypes.LD_JSON, true, Negotiation.document(accept));
         }
+        assertEquals(MediaTypes.LWS_JSONLD, container(null).contentType());
+        // A client of the drafts before 23 November 2026 asks for the earlier name, and gets it.
         assertVariant(MediaTypes.LWS_JSON, false, container("application/lws+json"));
+        assertVariant(MediaTypes.LWS_JSON, false, container("application/lws+json, application/ld+json;q=0.9"));
+        assertVariant(MediaTypes.LD_JSON, true,
+                container("application/ld+json; profile=\"" + PROFILE + "\", application/lws+json;q=0.9"));
     }
 
     @Test
     void theJsonLabelsAreHonoured() {
-        assertVariant(MediaTypes.LD_JSON, false, container("application/ld+json"));
+        // JSON-LD names the profile whether or not the range did: it is always in it.
+        assertVariant(MediaTypes.LD_JSON, true, container("application/ld+json"));
         assertVariant(MediaTypes.JSON, false, container("application/json"));
         assertNull(container("application/ld+json").syntax(), "the JSON document itself");
     }
@@ -75,8 +82,8 @@ class NegotiationTest {
         Negotiation.Variant v = container("text/turtle");
         assertVariant(MediaTypes.TURTLE, false, v);
         assertEquals(MediaTypes.TURTLE, v.contentType());
-        // lws+json is the profile's own form and application/json has no parameters: a range naming
-        // the profile matches them, and the Content-Type stays bare.
+        // lws+json is the earlier drafts' name for the profile's JSON-LD and application/json has no
+        // parameters: a range naming the profile matches them, and the Content-Type stays bare.
         assertVariant(MediaTypes.LWS_JSON, false, container("application/lws+json;profile=\"" + PROFILE + "\""));
         assertVariant(MediaTypes.JSON, false, container("application/json;profile=\"" + PROFILE + "\""));
     }
@@ -126,7 +133,7 @@ class NegotiationTest {
         assertNotAcceptable(() -> container("text/turtle;q=0"));
         assertNotAcceptable(() -> container("application/lws+json;Q=0"));
         // The exact range refuses lws+json; the wildcard still admits the other JSON labels.
-        assertVariant(MediaTypes.LD_JSON, false, container("application/lws+json;q=0, */*"));
+        assertVariant(MediaTypes.LD_JSON, true, container("application/lws+json;q=0, */*"));
     }
 
     /** RFC 9110 §12.5.1: the most specific range decides, and a profile makes a range more specific. */
@@ -138,14 +145,18 @@ class NegotiationTest {
         assertVariant(MediaTypes.TURTLE, false, container("text/*;profile=\"" + PROFILE + "\";q=0.1, text/turtle"));
     }
 
-    /** Nothing but a container is in the LWS profile, so a range asking for it selects nothing else. */
+    /**
+     * Every LWS document's JSON-LD is in the profile; only a container's RDF is, so a range asking
+     * for another document's RDF in the profile selects nothing.
+     */
     @Test
-    void otherDocumentsAreInNoProfile() {
+    void otherDocumentsAreJsonLdInTheProfileAndTheirRdfInNone() {
         assertNotAcceptable(() -> Negotiation.document("text/turtle; profile=\"" + PROFILE + "\""));
-        assertNotAcceptable(() -> Negotiation.document("application/ld+json; profile=\"" + PROFILE + "\""));
-        assertVariant(MediaTypes.LWS_JSON, false,
+        assertVariant(MediaTypes.LD_JSON, true, Negotiation.document("application/ld+json; profile=\"" + PROFILE + "\""));
+        assertVariant(MediaTypes.LD_JSON, true,
                 Negotiation.document("application/ld+json; profile=\"" + PROFILE + "\", application/lws+json;q=0.1"));
-        assertVariant(MediaTypes.LD_JSON, false, Negotiation.document("application/ld+json"));
+        assertVariant(MediaTypes.LD_JSON, true, Negotiation.document("application/ld+json"));
+        assertNotAcceptable(() -> Negotiation.document("application/ld+json; profile=\"" + COMPACTED + "\""));
         assertVariant(MediaTypes.TURTLE, false, Negotiation.document("text/turtle"));
         assertVariant(MediaTypes.N_TRIPLES, false, Negotiation.document("application/n-triples"));
     }

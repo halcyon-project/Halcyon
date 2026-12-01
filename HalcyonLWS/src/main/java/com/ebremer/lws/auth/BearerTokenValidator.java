@@ -81,7 +81,7 @@ public final class BearerTokenValidator {
     /**
      * The 401, which is how a client discovers where to get a token, without a single hardcoded URI.
      *
-     * <p>lws10-core §Authorization Server Discovery (since w3c/lws-protocol#256): the response "MUST
+     * <p>lws10-oauth §Authorization Server Discovery (since w3c/lws-protocol#256): the response "MUST
      * send a {@code WWW-Authenticate} header field containing at least one conforming challenge. A
      * conforming challenge MUST include the {@code resource_metadata} parameter defined in Section
      * 5.1 of [RFC9728], whose value is the URL of the protected resource metadata document for the

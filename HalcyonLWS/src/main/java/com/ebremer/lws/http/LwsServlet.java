@@ -832,8 +832,8 @@ public class LwsServlet extends HttpServlet {
                 // The storage URI is this storage's root container, and lws10-core requires a
                 // request for the storage URI to answer with the storage description "unless
                 // content negotiation requires a different format". So the description is the
-                // default, and only an Accept naming a container format (lws+json, ld+json, json,
-                // an RDF syntax) without the CID type reads the container. The description is served
+                // default, and only an Accept naming a container format (ld+json, lws+json, json,
+                // an RDF syntax) without a CID type reads the container. The description is served
                 // unauthenticated exactly as it is at its own URI -- it is a discovery document,
                 // identical for every caller, and a client that cannot read it cannot learn how
                 // to authenticate.
@@ -906,10 +906,10 @@ public class LwsServlet extends HttpServlet {
         String base = pageEtag(v.etag(), v.afterSeq());
         addPageLinks(resp, r.uri(), CONTAINER_CURSOR, v.prevAfter(), v.nextAfter(), v.lastAfter());
 
-        // A container's canonical representation is application/lws+json; the same page is also
-        // offered as application/ld+json and application/json, and its RDF in Turtle, N-Triples,
-        // N-Quads and TriG — all in the LWS profile, named in Content-Type when asked for
-        // (Negotiation). Negotiated first, because each RDF syntax is a distinct representation of
+        // A container's canonical representation is JSON-LD in the LWS profile, its Content-Type
+        // always naming the profile; the same page is also offered as application/lws+json (the
+        // earlier drafts' name) and application/json, and its RDF in Turtle, N-Triples, N-Quads and
+        // TriG — in the LWS profile, named in Content-Type when asked for (Negotiation). Negotiated first, because each RDF syntax is a distinct representation of
         // the page and carries its own entity tag (the JSON tag with a marker), and Vary: Accept
         // tells a cache to key on the negotiated type.
         Negotiation.Variant variant = Negotiation.container(req.getHeader("Accept"));
@@ -1226,7 +1226,7 @@ public class LwsServlet extends HttpServlet {
             List<LwsJson.Item> items = new ArrayList<>();
             for (int i = start; i < end; i++) {
                 items.add(new LwsJson.Item(notify.uriOf(mine.get(i).id()),
-                        List.of("WebhookSubscription"), MediaTypes.LWS_JSON, null, null));
+                        List.of("WebhookSubscription"), MediaTypes.LWS_JSONLD, null, null));
             }
 
             Long next = end < mine.size() ? mine.get(end - 1).seq() : null;
@@ -2840,7 +2840,7 @@ public class LwsServlet extends HttpServlet {
         String ct = MediaTypes.bare(req.getContentType());
         if (!MediaTypes.LWS_JSON.equals(ct) && !MediaTypes.JSON.equals(ct)
                 && !MediaTypes.LD_JSON.equals(ct)) {
-            throw Problem.unsupportedMediaType("an access document is " + MediaTypes.LWS_JSON);
+            throw Problem.unsupportedMediaType("an access document is " + MediaTypes.LWS_JSONLD);
         }
         byte[] raw = readBounded(req.getInputStream(), MAX_ACR_BYTES);
         try (JsonReader r = Json.createReader(new java.io.ByteArrayInputStream(raw))) {
@@ -2868,7 +2868,7 @@ public class LwsServlet extends HttpServlet {
             for (var ref : sharing.visible(rq.agent(), grant, controller)) {
                 out.add(new LwsJson.Item(t.uri() + "/" + ref.id(),
                         List.of(grant ? "AccessGrant" : "AccessRequest"),
-                        MediaTypes.LWS_JSON, null, null));
+                        MediaTypes.LWS_JSONLD, null, null));
             }
             return out;
         });
@@ -3108,7 +3108,7 @@ public class LwsServlet extends HttpServlet {
         String ct = MediaTypes.bare(req.getContentType());
         if (!MediaTypes.LWS_JSON.equals(ct) && !MediaTypes.JSON.equals(ct)
                 && !MediaTypes.LD_JSON.equals(ct)) {
-            throw Problem.unsupportedMediaType("a subscription is " + MediaTypes.LWS_JSON);
+            throw Problem.unsupportedMediaType("a subscription is " + MediaTypes.LWS_JSONLD);
         }
         byte[] raw = readBounded(req.getInputStream(), MAX_ACR_BYTES);
         JsonObject body;
@@ -3278,7 +3278,7 @@ public class LwsServlet extends HttpServlet {
      *
      * <p>The one discovery anchor lws10-core defines. Its target is the canonical URI of the
      * storage — which in this module is also the storage root container, and which answers a
-     * request for {@code application/lws+cid} with the storage description. A client therefore
+     * request for {@code application/cid} with the storage description. A client therefore
      * needs no hardcoded path to reach the description: it follows this link and negotiates.
      * (The older {@code lws#storageDescription} relation, which pointed at the description's own
      * URI, is no longer a term of the vocabulary and is not emitted.)
@@ -3323,7 +3323,7 @@ public class LwsServlet extends HttpServlet {
     }
 
     /**
-     * The storage description, as {@code application/lws+cid}.
+     * The storage description, as {@code application/cid}.
      *
      * <p>Served from two URIs — the storage URI itself, which is what lws10-core requires, and the
      * reserved {@code .description} path, which predates that requirement and is kept so an
@@ -3341,7 +3341,8 @@ public class LwsServlet extends HttpServlet {
         boolean turtle = prefersTurtle(req);
         if (!turtle && !MediaTypes.admitsStorageDescription(accept)) {
             throw Problem.notAcceptable("the storage description is available as "
-                    + MediaTypes.LWS_CID + ", " + MediaTypes.LWS_JSON + " or " + MediaTypes.TURTLE);
+                    + MediaTypes.CID + ", " + MediaTypes.LWS_CID + ", " + MediaTypes.LD_JSON + ", "
+                    + MediaTypes.JSON + " or " + MediaTypes.TURTLE);
         }
         JsonObject doc = LwsJson.storageDescription(cfg, descriptors());
         byte[] bytes;
@@ -3404,7 +3405,7 @@ public class LwsServlet extends HttpServlet {
 
     /**
      * Serialize a container representation in {@code variant}, which {@link Negotiation#container}
-     * selected: the lws+json document, or its RDF in the LWS profile — the same document read as
+     * selected: the JSON-LD document, or its RDF in the LWS profile — the same document read as
      * JSON-LD ({@link LwsRdf#profileRdf}), so the RDF is isomorphic to the JSON of the same page by
      * construction, as lws10-core's LWS profile requires. Tagging, as for {@link #sendDocument}, is
      * the caller's.

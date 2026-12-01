@@ -7,6 +7,7 @@ import com.ebremer.lws.auth.oidc.SsrfGuard;
 import com.ebremer.lws.auth.AgentContext;
 import com.ebremer.lws.config.LwsSettings;
 import com.ebremer.lws.config.LwsStorageConfig;
+import com.ebremer.lws.http.MediaTypes;
 import com.ebremer.lws.http.Problem;
 import com.ebremer.lws.store.LwsStore;
 import com.ebremer.lws.store.ResourceRegistry;
@@ -754,12 +755,14 @@ public final class Notifications {
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try {
                 long created = Instant.now().getEpochSecond();
+                // JSON-LD in the LWS profile (lws10-notifications-webhook; w3c/lws-protocol#307):
+                // the media type the Content-Type header and the signature over it both carry.
                 var signed = HttpMessageSignatures.sign(cfg.storageRootUri(), "POST", target,
-                        "application/lws+json", body, created);
+                        MediaTypes.LWS_JSONLD, body, created);
 
                 HttpRequest req = HttpRequest.newBuilder(target)
                         .timeout(Duration.ofSeconds(15))
-                        .header("Content-Type", "application/lws+json")
+                        .header("Content-Type", MediaTypes.LWS_JSONLD)
                         .header("Content-Digest", signed.contentDigest())
                         .header("Signature-Input", signed.signatureInput())
                         .header("Signature", signed.signature())

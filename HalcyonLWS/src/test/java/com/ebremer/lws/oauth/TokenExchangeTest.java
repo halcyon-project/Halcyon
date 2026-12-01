@@ -29,7 +29,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Pins lws10-core §Authorization end to end: a credential is exchanged for an RFC 9068 access
+ * Pins lws10-oauth §Authorization end to end: a credential is exchanged for an RFC 9068 access
  * token, and a storage validates that token as the spec tells it to.
  *
  * <p>This is the part of the protocol this module had no implementation of at all — it accepted an

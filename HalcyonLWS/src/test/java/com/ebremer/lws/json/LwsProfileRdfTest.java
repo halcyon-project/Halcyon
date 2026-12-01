@@ -19,6 +19,7 @@ import org.apache.jena.datatypes.xsd.XSDDatatype;
 import org.apache.jena.graph.Graph;
 import org.apache.jena.graph.Node;
 import org.apache.jena.graph.NodeFactory;
+import org.apache.jena.graph.Triple;
 import org.apache.jena.sparql.core.DatasetGraph;
 import org.apache.jena.sparql.util.IsoMatcher;
 import org.apache.jena.vocabulary.RDF;
@@ -104,9 +105,15 @@ class LwsProfileRdfTest {
         }
         assertFalse(g.contains(Node.ANY, RDF.first.asNode(), Node.ANY), "items is not an rdf:List");
 
-        assertTrue(g.contains(list, uri(SCHEMA + "size"),
+        // w3c/lws-protocol#277: the member's representation, a blank node, has the format and size.
+        List<Triple> reps = g.find(list, uri(LWS.NS + "representations"), Node.ANY).toList();
+        assertEquals(1, reps.size(), "one representation");
+        Node rep = reps.get(0).getObject();
+        assertTrue(rep.isBlank(), "a representation is a blank node");
+        assertTrue(g.contains(rep, uri(SCHEMA + "size"),
                 NodeFactory.createLiteralDT("47", XSDDatatype.XSDlong)), "size is http://schema.org/, xsd:long");
-        assertTrue(g.contains(list, uri(DCT + "format"), NodeFactory.createLiteralString("text/plain")));
+        assertTrue(g.contains(rep, uri(DCT + "format"), NodeFactory.createLiteralString("text/plain")));
+        assertFalse(g.contains(list, uri(DCT + "format"), Node.ANY), "no format of the member's own");
         assertTrue(g.contains(list, uri(DCT + "modified"),
                 NodeFactory.createLiteralDT("2025-11-24T12:00:00Z", XSDDatatype.XSDdateTime)));
 

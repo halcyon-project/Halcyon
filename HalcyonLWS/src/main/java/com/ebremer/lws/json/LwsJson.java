@@ -5,13 +5,17 @@ import com.ebremer.lws.config.LwsStorageConfig;
 import com.ebremer.lws.http.MediaTypes;
 import com.ebremer.lws.vocab.LWS;
 import jakarta.json.Json;
+import jakarta.json.JsonArray;
 import jakarta.json.JsonArrayBuilder;
+import jakarta.json.JsonNumber;
 import jakarta.json.JsonObject;
 import jakarta.json.JsonObjectBuilder;
+import jakarta.json.JsonString;
+import jakarta.json.JsonValue;
 import java.util.List;
 
 /**
- * Builders for {@code application/lws+json} documents.
+ * Builders for the LWS documents: JSON-LD in the LWS profile.
  *
  * <p>Built natively rather than through a JSON-LD processor, on purpose. The
  * normative context URI ({@code https://www.w3.org/ns/lws/v1}) is <em>not yet
@@ -20,10 +24,10 @@ import java.util.List;
  * as a literal string and never dereferenced. (Reading a container document back as
  * JSON-LD, for its RDF, uses a bundled copy of the context: see {@link LwsRdf}.)
  *
- * <p>The same bytes serve {@code application/lws+json}, {@code application/ld+json}
- * and {@code application/json}, with only the {@code Content-Type} header varying.
- * lws10-core no longer requires the latter two (w3c/lws-protocol#253), but they are
- * still offered.
+ * <p>The same bytes serve {@code application/ld+json; profile="https://www.w3.org/ns/lws/v1"},
+ * which lws10-core requires (w3c/lws-protocol#307), {@code application/lws+json}, its name in
+ * the drafts before 23 November 2026, and {@code application/json}, with only the
+ * {@code Content-Type} header varying.
  */
 public final class LwsJson {
 
@@ -48,7 +52,8 @@ public final class LwsJson {
 
     /**
      * The storage description: a W3C Controlled Identifier document extended with the LWS
-     * vocabulary, served as {@code application/lws+cid}.
+     * vocabulary, served as {@code application/cid} (CID 1.0's media type; {@code application/lws+cid}
+     * in the drafts before 23 November 2026).
      *
      * <p>Three requirements shape it. Its {@code id} MUST be the canonical URI of the storage,
      * which per [[CID-1.0]] is also this document's own URL — so dereferencing the storage
@@ -127,9 +132,9 @@ public final class LwsJson {
                 // this storage cannot do would be a broken promise.
                 .add(Json.createObjectBuilder()
                         .add("type", "https://www.w3.org/ns/lws#ContentNegotiation")
-                        .add("source", MediaTypes.LWS_JSON)
+                        .add("source", MediaTypes.LWS_JSONLD)
                         .add("target", Json.createArrayBuilder()
-                                .add(MediaTypes.LD_JSON)
+                                .add(MediaTypes.LWS_JSON)
                                 .add(MediaTypes.JSON)
                                 .add(MediaTypes.TURTLE)
                                 .add(MediaTypes.N_TRIPLES)
@@ -137,9 +142,11 @@ public final class LwsJson {
                                 .add(MediaTypes.TRIG)))
                 .add(Json.createObjectBuilder()
                         .add("type", "https://www.w3.org/ns/lws#ContentNegotiation")
-                        .add("source", MediaTypes.LWS_CID)
+                        .add("source", MediaTypes.CID)
                         .add("target", Json.createArrayBuilder()
-                                .add(MediaTypes.LWS_JSON)
+                                .add(MediaTypes.LWS_CID)
+                                .add(MediaTypes.LD_JSON)
+                                .add(MediaTypes.JSON)
                                 .add(MediaTypes.TURTLE)))
                 // RFC 9530 Digest Fields: the algorithms this storage produces (Repr-Digest/
                 // Content-Digest) and verifies inbound. A client is told not to assume digest
@@ -219,9 +226,12 @@ public final class LwsJson {
     /**
      * One entry in a container's {@code items} array.
      *
-     * @param format the resource's media type, serialized as the {@code format} member. The
-     *     term was {@code mediaType} until w3c/lws-protocol#219 moved the container terms off
-     *     Activity Streams; it is {@code dcterms:format} now.
+     * @param format the media type of the one representation this storage keeps of a data
+     *     resource, the one it was last created or replaced with, or {@code null} for a container;
+     *     with {@code size}, serialized as the member's {@code representations}
+     *     (w3c/lws-protocol#277: {@code [{"format": ..., "size": ...}]}, {@code dcterms:format} and
+     *     {@code schema:size}). The terms were the member's own {@code format} and {@code size}
+     *     until then, and {@code mediaType} before w3c/lws-protocol#219.
      */
     public record Item(
             String id,
@@ -245,13 +255,15 @@ public final class LwsJson {
             types.forEach(arr::add);
             b.add("type", arr);
         }
-        // MUST be present for a data resource; a container has no representation of its own
-        // to give a media type to.
+        // MUST be present for a data resource (lws10-core, Contained Resource Description): the
+        // representation in the media type it was last created or replaced with, its format MUST
+        // and its size SHOULD. A container has no representation of its own to describe.
         if (it.format() != null) {
-            b.add("format", it.format());
-        }
-        if (it.size() != null) {
-            b.add("size", it.size());
+            JsonObjectBuilder representation = Json.createObjectBuilder().add("format", it.format());
+            if (it.size() != null) {
+                representation.add("size", it.size());
+            }
+            b.add("representations", Json.createArrayBuilder().add(representation));
         }
         if (it.modified() != null) {
             b.add("modified", it.modified());
@@ -308,15 +320,45 @@ public final class LwsJson {
     /**
      * The media type of a container member, read the way a client should read it.
      *
-     * <p>{@code format} is the term (w3c/lws-protocol#219); {@code mediaType} was the term before
-     * it. A client reads both because it may be talking to a server that has not caught up, and
-     * seeing no media type at all would silently change how it renders or dispatches on the
-     * member. A server — this one included — writes only {@code format}.
+     * <p>Since w3c/lws-protocol#277 it is the {@code format} of the member's first representation
+     * (a single object counting as a list of one); before that the member's own {@code format}
+     * (w3c/lws-protocol#219), and {@code mediaType} before that. A client reads all three because
+     * it may be talking to a server that has not caught up, and seeing no media type at all would
+     * silently change how it renders or dispatches on the member. A server — this one included —
+     * writes only {@code representations}.
      *
      * @return the media type, or {@code ""} when the member declares none (a container)
      */
     public static String formatOf(JsonObject member) {
+        JsonObject first = firstRepresentation(member);
+        if (first != null) {
+            return first.getString("format", "");
+        }
         return member.getString("format", member.getString("mediaType", ""));
+    }
+
+    /**
+     * The size in bytes of a container member: its first representation's, or before
+     * w3c/lws-protocol#277 its own; {@code null} when it gives none.
+     */
+    public static Long sizeOf(JsonObject member) {
+        JsonObject first = firstRepresentation(member);
+        JsonObject holder = first != null ? first : member;
+        JsonValue size = holder.get("size");
+        return size instanceof JsonNumber n && n.isIntegral() && n.longValue() >= 0 ? n.longValue() : null;
+    }
+
+    /** A member's first representation with a string {@code format}, or {@code null}. */
+    private static JsonObject firstRepresentation(JsonObject member) {
+        JsonValue reps = member.get("representations");
+        List<JsonValue> entries = reps instanceof JsonArray a ? a
+                : reps instanceof JsonObject o ? List.of(o) : List.of();
+        for (JsonValue e : entries) {
+            if (e instanceof JsonObject o && o.get("format") instanceof JsonString) {
+                return o;
+            }
+        }
+        return null;
     }
 
     public static String dataResourceType() {

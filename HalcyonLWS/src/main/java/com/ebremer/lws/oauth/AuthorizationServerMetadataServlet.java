@@ -11,7 +11,7 @@ import java.util.List;
 
 /**
  * The embedded authorization server's metadata (RFC 8414), at
- * {@value AuthorizationServerSettings#METADATA_PATH} as lws10-core §Authorization Server Metadata
+ * {@value AuthorizationServerSettings#METADATA_PATH} as lws10-oauth §Authorization Server Metadata
  * requires.
  *
  * <p>This document is where discovery ends: a client that has only a 401 follows its challenge's

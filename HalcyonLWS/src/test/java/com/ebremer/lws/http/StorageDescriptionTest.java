@@ -159,8 +159,11 @@ class StorageDescriptionTest {
                     "every LWS document this storage serves is also available as Turtle");
         }
         assertTrue(negotiations.stream()
-                        .anyMatch(n -> MediaTypes.LWS_CID.equals(n.getString("source"))),
-                "including the description itself");
+                        .anyMatch(n -> MediaTypes.CID.equals(n.getString("source"))),
+                "including the description itself, application/cid since w3c/lws-protocol#306");
+        assertTrue(negotiations.stream()
+                        .anyMatch(n -> MediaTypes.LWS_JSONLD.equals(n.getString("source"))),
+                "and the LWS documents, JSON-LD in the LWS profile since w3c/lws-protocol#307");
     }
 
     @Test

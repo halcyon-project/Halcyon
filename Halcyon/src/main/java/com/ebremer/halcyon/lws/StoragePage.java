@@ -328,7 +328,7 @@ public class StoragePage extends BasePage {
             say("<span class='bad'>You have already added that storage.</span>", t);
             return;
         }
-        // Validate by discovery: dereferencing a storage URI for application/lws+cid returns a
+        // Validate by discovery: dereferencing a storage URI for application/cid returns a
         // storage description whose type is "Storage" (lws10-core). This both catches typos and
         // confirms the URI really is a storage — and it works against ANY conforming storage, not
         // only one that happens to serve a description at a path this client could guess.
@@ -405,7 +405,8 @@ public class StoragePage extends BasePage {
             types.removeIf(x -> "Container".equals(x) || "DataResource".equals(x));
             this.type = types.isEmpty() ? "" : String.join(", ", types);
             this.mediaType = com.ebremer.lws.json.LwsJson.formatOf(o);
-            this.size = o.containsKey("size") ? human(o.getJsonNumber("size").longValue()) : "";
+            Long bytes = com.ebremer.lws.json.LwsJson.sizeOf(o);
+            this.size = bytes != null ? human(bytes) : "";
             this.modified = o.getString("modified", "");
         }
 
