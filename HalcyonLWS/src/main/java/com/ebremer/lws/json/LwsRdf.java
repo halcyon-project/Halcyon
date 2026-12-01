@@ -87,6 +87,7 @@ public final class LwsRdf {
             // Since w3c/lws-protocol#219 these three are Dublin Core / schema.org terms, not
             // Activity Streams ones, and totalItems is minted by LWS itself.
             Map.entry("totalItems", LWS.NS + "totalItems"),
+            Map.entry("representations", LWS.NS + "representations"),
             Map.entry("format", DCT + "format"),
             Map.entry("size", SCHEMA + "size"),
             Map.entry("modified", DCT + "modified"),
@@ -140,6 +141,7 @@ public final class LwsRdf {
             Map.entry("Container", LWS.NS + "Container"),
             Map.entry("ContainerPage", LWS.NS + "ContainerPage"),
             Map.entry("DataResource", LWS.NS + "DataResource"),
+            Map.entry("Representation", LWS.NS + "Representation"),
             Map.entry("TypeIndex", LWS.NS + "TypeIndex"),
             Map.entry("StorageResource", LWS.NS + "StorageResource"),
             Map.entry("StorageRoot", LWS.NS + "StorageRoot"),
@@ -198,8 +200,10 @@ public final class LwsRdf {
 
     /**
      * The LWS vocabulary's JSON-LD context: the file the Working Group's CI builds from
-     * {@code lws10-vocab/vocabulary.yml} after w3c/lws-protocol 9a08ff6 (19 October 2026), unmodified
-     * (sha256 {@code b2dda589fea8bb68cdd8f741c46f60e0f439dd303d6765a94498031b18033e50}) — the copy the
+     * {@code lws10-vocab/vocabulary.yml}, as published on 30 November 2026 after w3c/lws-protocol
+     * 81768d3, unmodified (sha256
+     * {@code e9cbd524866c0434cea8249681cb498a0b162809946b8bb25117dd7bcc8ac9e0}; it scopes
+     * {@code format} and {@code size} inside {@code representations}, #277) — the copy the
      * Touchstone harness judges the LWS profile with, and the one the Working Group checks its tabbed
      * examples with. Replace it byte for byte when the vocabulary changes: a hand-edited copy would let
      * this storage's RDF and a client's reading of the same lws+json disagree.

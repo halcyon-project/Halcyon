@@ -117,8 +117,9 @@ public class LwsBrowseTools {
                 .add("kind", container ? "container" : "resource")
                 .add("mediaType", com.ebremer.lws.json.LwsJson.formatOf(o))
                 .add("types", types);
-        if (o.containsKey("size")) {
-            m.add("size", o.getJsonNumber("size").longValue());
+        Long size = com.ebremer.lws.json.LwsJson.sizeOf(o);
+        if (size != null) {
+            m.add("size", size);
         }
         if (o.containsKey("modified")) {
             m.add("modified", o.getString("modified", ""));

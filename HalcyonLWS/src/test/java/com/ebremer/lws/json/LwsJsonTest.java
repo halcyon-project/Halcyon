@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ebremer.lws.vocab.LWS;
+import jakarta.json.JsonArray;
 import jakarta.json.JsonObject;
 import jakarta.json.JsonString;
 import jakarta.json.JsonValue;
@@ -40,17 +41,25 @@ class LwsJsonTest {
         assertEquals(2, c.getJsonArray("items").size());
     }
 
+    /** w3c/lws-protocol#277: a data resource member describes its representations. */
     @Test
-    void aDataResourceMemberCarriesItsMediaTypeAsFormat() {
+    void aDataResourceMemberDescribesItsRepresentation() {
         JsonObject item = LwsJson.container(C, 1, List.of(
                         new LwsJson.Item(C + "list.txt", List.of("DataResource"), "text/plain",
                                 47L, "2026-09-21T12:00:00Z")))
                 .getJsonArray("items").get(0).asJsonObject();
 
-        assertEquals("text/plain", item.getString("format"));
+        JsonArray representations = item.getJsonArray("representations");
+        assertEquals(1, representations.size(), "the one representation this storage keeps");
+        JsonObject representation = representations.getJsonObject(0);
+        assertEquals("text/plain", representation.getString("format"));
+        assertEquals(47L, representation.getJsonNumber("size").longValue());
+        assertFalse(item.containsKey("format"), "no format of its own since #277");
+        assertFalse(item.containsKey("size"), "no size of its own since #277");
         assertFalse(item.containsKey("mediaType"),
                 "the pre-#219 spelling must not be emitted alongside or instead");
-        assertEquals(47L, item.getJsonNumber("size").longValue());
+        assertEquals("text/plain", LwsJson.formatOf(item));
+        assertEquals(47L, LwsJson.sizeOf(item));
         assertEquals("2026-09-21T12:00:00Z", item.getString("modified"));
         assertEquals("DataResource", item.getString("type"));
     }

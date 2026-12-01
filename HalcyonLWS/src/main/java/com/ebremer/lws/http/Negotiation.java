@@ -12,41 +12,44 @@ import org.apache.jena.riot.RDFFormat;
  * index, a search page, a subscription, an access request or grant: which representation an
  * {@code Accept} header selects, and whether the response names the LWS profile.
  *
- * <p>Each of those documents is one {@code application/lws+json} object. Its representations are
- * that object labelled {@code application/lws+json}, {@code application/ld+json} or
- * {@code application/json} (the same bytes), or its RDF written as Turtle, N-Triples, N-Quads or
- * TriG.
+ * <p>Each of those documents is one JSON-LD object, compacted with the LWS context. Its
+ * representations are that object labelled {@code application/ld+json} in the LWS profile,
+ * {@code application/lws+json} (the earlier drafts' name) or {@code application/json} (the same
+ * bytes), or its RDF written as Turtle, N-Triples, N-Quads or TriG.
  *
- * <p><strong>A container's representations are in the LWS profile</strong> (lws10-core, LWS Profile
- * and Content Negotiation; w3c/lws-protocol#253): "A client requests a representation in the LWS
- * profile by including the LWS profile URI in the {@code profile} parameter of an RDF media type ...
- * If the server selects such a media type, the response MUST conform to the LWS profile, that is, it
- * MUST be RDF isomorphic to the {@code application/lws+json} representation, and its
- * {@code Content-Type} MUST include the same {@code profile} parameter. A server MUST NOT select such
- * a media type if it cannot produce a representation in the LWS profile in it." Every container
- * representation here is in the profile — the JSON forms are the lws+json document itself, and the
- * RDF is that document read as JSON-LD ({@link com.ebremer.lws.json.LwsRdf#profileRdf}) — so a
- * media range is honoured whether or not it asks for the profile, and the {@code Content-Type} names
- * the profile exactly when the range that selected an RDF media type asked for it. A range whose
- * {@code profile} lists only other URIs (JSON-LD's {@code http://www.w3.org/ns/json-ld#compacted},
- * say) asks for a representation this storage cannot produce, so it matches nothing, and the
- * client's other ranges decide. The profile is defined for container representations only, so
- * for every other document a range carrying a {@code profile} parameter matches nothing at all.
+ * <p><strong>Every one of them is JSON-LD in the LWS profile</strong> (lws10-core, LWS Media Type,
+ * since w3c/lws-protocol#307 and the core Working Draft of 23 November 2026): "A JSON-LD document
+ * conforms to the LWS profile if it is in compacted document form using the LWS JSON-LD context ...
+ * and it satisfies all applicable requirements of this specification". A container representation
+ * MUST support {@code application/ld+json; profile="https://www.w3.org/ns/lws/v1"}, a server MUST
+ * set the {@code Content-Type} to the selected representation "including any {@code profile}
+ * parameter", and subscriptions, notifications, access requests and grants and the index services
+ * are sent in it too. So {@code application/ld+json} is always answered in the profile, whether or
+ * not the range that selected it named it, and its {@code Content-Type} always names it.
+ *
+ * <p><strong>A container's RDF is in the profile too</strong>: "A representation of a container in
+ * any other RDF media type conforms to the LWS profile if it is RDF isomorphic to the JSON-LD
+ * representation in the LWS profile of the same container state and page", and the RDF here is
+ * that document read as JSON-LD ({@link com.ebremer.lws.json.LwsRdf#profileRdf}). An RDF media type
+ * names the profile in its {@code Content-Type} exactly when the range that selected it asked for
+ * it. Isomorphism is defined for containers only, so for every other document a range asking for
+ * an RDF syntax in the profile matches nothing. A range whose {@code profile} lists only other URIs
+ * (JSON-LD's {@code http://www.w3.org/ns/json-ld#compacted}, say) asks for a representation this
+ * storage cannot produce, so it matches nothing, and the client's other ranges decide.
  *
  * <p>The choice is RFC 9110 &sect;12.5.1's. Each representation takes the quality of the
  * <em>most specific</em> range that matches it — a range with a {@code profile} parameter being
  * more specific than the same range without one — and {@code q=0} refuses it. The highest quality
- * wins, and the server's order breaks a tie: {@code application/lws+json}, {@code application/ld+json},
+ * wins, and the server's order breaks a tie: {@code application/ld+json}, {@code application/lws+json},
  * {@code application/json}, Turtle, N-Triples, N-Quads, TriG. So an absent {@code Accept},
- * {@code *}&#47;{@code *} and {@code application/*} get {@code application/lws+json}, the one
- * representation lws10-core requires of a container ("Servers MUST honor requests for
- * {@code application/lws+json} on containers"), and a client that ranks Turtle above it gets
- * Turtle. An {@code Accept} that matches none of them is a {@code 406}.
+ * {@code *}&#47;{@code *} and {@code application/*} get JSON-LD in the LWS profile, a client of the
+ * earlier drafts that asks for {@code application/lws+json} gets the same document under that name,
+ * and a client that ranks Turtle above them gets Turtle. An {@code Accept} that matches none of
+ * them is a {@code 406}.
  *
  * <p>Until the drafts of 19 October 2026 the three JSON types were equivalent and required, and
- * Turtle was served only to a client that would take no JSON type at all, whatever the q-values
- * said. #253 removed the equivalence; only {@code application/lws+json} is required now, and the
- * RDF types are ordinary negotiated alternatives.
+ * Turtle was served only to a client that would take no JSON type at all; from then until 23
+ * November 2026 {@code application/lws+json} was the one required type, and first.
  */
 public final class Negotiation {
 
@@ -99,7 +102,8 @@ public final class Negotiation {
 
         /**
          * The {@code Content-Type}, without a charset: the media type, and the {@code profile}
-         * parameter when the client asked for the profile. Only the LWS profile URI is named, even
+         * parameter when the representation is in the profile — always for JSON-LD, and for an RDF
+         * syntax when the client asked for the profile. Only the LWS profile URI is named, even
          * when the client listed others beside it: it is the one this representation is in.
          */
         public String contentType() {
@@ -128,19 +132,20 @@ public final class Negotiation {
 
     /**
      * Every representation of an LWS document, in the server's order of preference. Only the RDF
-     * media types define {@code profile}: {@code application/lws+json} is the profile's own form,
-     * and {@code application/json} has no parameters.
+     * media types define {@code profile}: {@code application/lws+json} is the earlier drafts' name
+     * for the profile's own JSON-LD, and {@code application/json} has no parameters.
      */
     private static final List<Offer> OFFERS = List.of(
-            new Offer(MediaTypes.LWS_JSON, null, false),
             new Offer(MediaTypes.LD_JSON, null, true),
+            new Offer(MediaTypes.LWS_JSON, null, false),
             new Offer(MediaTypes.JSON, null, false),
             new Offer(MediaTypes.TURTLE, Syntax.TURTLE, true),
             new Offer(MediaTypes.N_TRIPLES, Syntax.N_TRIPLES, true),
             new Offer(MediaTypes.N_QUADS, Syntax.N_QUADS, true),
             new Offer(MediaTypes.TRIG, Syntax.TRIG, true));
 
-    private static final Variant DEFAULT = new Variant(MediaTypes.LWS_JSON, null, false);
+    /** For no {@code Accept}: JSON-LD in the LWS profile. */
+    private static final Variant DEFAULT = new Variant(MediaTypes.LD_JSON, null, true);
 
     /**
      * The representation of a container — or of a listing that is one, the notification service's
@@ -155,7 +160,7 @@ public final class Negotiation {
     /**
      * The representation of an LWS document that is not a container representation — a
      * subscription, an access request or grant, the type index, a page of search results — for
-     * {@code accept}: in no profile.
+     * {@code accept}: its JSON-LD in the LWS profile, and its RDF in none.
      *
      * @throws Problem 406 when {@code accept} matches none of them
      */
@@ -171,19 +176,21 @@ public final class Negotiation {
         Variant best = null;
         double bestQ = 0.0;
         for (Offer o : OFFERS) {
-            Match m = match(o.mediaType(), ranges, inLwsProfile);
+            // JSON-LD is in the LWS profile for every LWS document; RDF only for a container's.
+            boolean jsonLd = o.syntax() == null && o.definesProfile();
+            Match m = match(o.mediaType(), ranges, inLwsProfile || jsonLd);
             // Strictly greater: on a tie the earlier offer, which the server prefers, stays.
             if (m.q() > bestQ) {
-                best = new Variant(o.mediaType(), o.syntax(), m.viaProfile() && o.definesProfile());
+                best = new Variant(o.mediaType(), o.syntax(), jsonLd || (m.viaProfile() && o.definesProfile()));
                 bestQ = m.q();
             }
         }
         if (best == null) {
-            throw Problem.notAcceptable("this resource is available as " + MediaTypes.LWS_JSON + ", "
-                    + MediaTypes.LD_JSON + ", " + MediaTypes.JSON + ", " + MediaTypes.TURTLE + ", "
+            throw Problem.notAcceptable("this resource is available as " + MediaTypes.LWS_JSONLD + ", "
+                    + MediaTypes.LWS_JSON + ", " + MediaTypes.JSON + ", " + MediaTypes.TURTLE + ", "
                     + MediaTypes.N_TRIPLES + ", " + MediaTypes.N_QUADS + " or " + MediaTypes.TRIG
-                    + (inLwsProfile ? ", in the LWS profile (" + MediaTypes.LWS_PROFILE + ")"
-                            : ", in no profile"));
+                    + (inLwsProfile ? ", the RDF in the LWS profile (" + MediaTypes.LWS_PROFILE + ")"
+                            : ", the RDF in no profile"));
         }
         return best;
     }

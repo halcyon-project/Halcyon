@@ -2,16 +2,22 @@
 
 ## Specification baseline
 
-HalcyonLWS is tracked against the **W3C LWS Protocol editor's drafts as of 9 November 2026** —
-[`w3c/lws-protocol`](https://github.com/w3c/lws-protocol) @ `db64f56`, the text W3C published that day
-as the core Working Draft [`WD-lws10-core-20261109`](https://www.w3.org/TR/2026/WD-lws10-core-20261109/)
-(and the SAML suite's Working Draft of the same day, which fixed its example's XML; the OpenID and SSI-CID
-suites are still the Working Drafts of 15 October). These are unofficial proposals, not Recommendations:
+HalcyonLWS is tracked against the **W3C LWS Protocol specifications as they stood on 30 November 2026** —
+[`w3c/lws-protocol`](https://github.com/w3c/lws-protocol) @ `81768d3`: the core Working Draft
+[`WD-lws10-core-20261123`](https://www.w3.org/TR/2026/WD-lws10-core-20261123/), the authentication suites'
+Working Drafts of 16 November, and the editor's drafts of the new **LWS OAuth Profile** (`lws10-oauth`), the
+vocabulary, the index services and the webhook suite. These are unofficial proposals, not Recommendations:
 they change, and this document records *which* revision the code follows so that a future reader can
 tell a deliberate divergence from a stale implementation.
 
-One change since the previous baseline, `9a08ff6` (19 October), is normative, and it needed no code
-([the section below](#after-19-october-to-9-november)): #263 made a create in a container that does not
+Three changes since the previous baseline, `db64f56` (9 November), are normative for a storage, and each
+needed code ([the section below](#after-9-november-to-30-november)): every LWS document is **JSON-LD in
+the LWS profile**, `application/ld+json; profile="https://www.w3.org/ns/lws/v1"`, instead of `application/lws+json` (#307); the storage
+description is **`application/cid`** (#306); and a container member describes its **`representations`**
+(#277). Core's Authentication and Authorization moved, unchanged, into the LWS OAuth Profile (#299).
+
+The baseline before, `db64f56` (9 November), brought one normative change over `9a08ff6` (19 October),
+which needed no code ([its section](#after-19-october-to-9-november)): #263 made a create in a container that does not
 exist the **Target Not Found** outcome, `404`. Checking it turned up an undocumented extension, the disk
 mirror's creating `PUT`, now divergence 17.
 
@@ -26,7 +32,8 @@ core test suite the README then linked (#213).
 
 | Specification | Document | Followed |
 |---|---|---|
-| [lws10-core](https://w3c.github.io/lws-protocol/lws10-core/) | Resources, containers, operations, metadata, discovery, authentication, **authorization**, notifications, access requests & grants, media types, pagination | ● |
+| [lws10-core](https://w3c.github.io/lws-protocol/lws10-core/) | Resources, containers, operations, metadata, discovery, notifications, access requests & grants, media types, pagination | ● |
+| [lws10-oauth](https://w3c.github.io/lws-protocol/lws10-oauth/) | The LWS OAuth Profile: authentication credentials and the **authorization** framework (RFC 9728 discovery, token exchange, token validation), core's Authentication and Authorization until 23 November 2026 | ● |
 | [lws10-index](https://w3c.github.io/lws-protocol/lws10-index/) | Type Index Service, Type Search Service | ● |
 | [lws10-notifications-webhook](https://w3c.github.io/lws-protocol/lws10-notifications-webhook/) | Webhook subscriptions, RFC 9421 signed delivery | ● |
 | [lws10-authn-openid](https://w3c.github.io/lws-protocol/lws10-authn-openid/) | ID Token as an authentication credential, CID URL → CID document → OpenID Provider | ● |
@@ -36,7 +43,8 @@ core test suite the README then linked (#213).
 | [lws10-authn-ssi-did-key](https://w3c.github.io/lws-protocol/lws10-authn-ssi-did-key/) | — | ○ **discontinued upstream** (w3c/lws-protocol#229); folded into ssi-cid |
 
 An authentication suite is a separate specification precisely so that a server can implement the
-ones its deployment needs; lws10-core requires the *authorization framework*, not every suite. The
+ones its deployment needs; lws10-core requires the *authorization framework* (the LWS OAuth Profile, since
+23 November 2026), not every suite. The
 two unimplemented suites are recorded as open items below rather than as divergences.
 
 ## What changed in the 21 September revision, and what it changed here
@@ -94,6 +102,24 @@ Everything in this table was a real difference on the wire, not a rewording.
 | [#298](https://github.com/w3c/lws-protocol/pull/298) | The SAML example's closing `</ds:Signature>` | Nothing: SAML is not implemented |
 | [#300](https://github.com/w3c/lws-protocol/pull/300), [#302](https://github.com/w3c/lws-protocol/pull/302) | The preview's TODO link; CI actions | Nothing |
 
+### After 9 November, to 30 November
+
+| Upstream | Change | Here |
+|---|---|---|
+| [#307](https://github.com/w3c/lws-protocol/pull/307) (23 November; the core Working Draft of that day) | **JSON-LD in the LWS profile.** `application/ld+json; profile="https://www.w3.org/ns/lws/v1"` replaces `application/lws+json` wherever the drafts named it: container representations (the one media type a server MUST honour on a container), subscription requests and responses, webhook deliveries, access requests and grants, and the index services' answers. A JSON-LD document conforms to the profile when it is compacted with the LWS context; a container in another RDF media type, when it is isomorphic to that. The `Content-Type` MUST include the profile parameter | **Code.** `Negotiation` offers `application/ld+json` first, always naming the profile, then `application/lws+json`, `application/json` and the RDF syntaxes; every LWS document's JSON-LD is in the profile (an RDF syntax only for a container, when asked for); no `Accept` gets JSON-LD in the profile. Deliveries are signed and sent as it, and the listings' members are described as it. Request bodies are still taken as `application/lws+json` and `application/json` too (divergence 18) |
+| [#306](https://github.com/w3c/lws-protocol/pull/306) | **`application/cid`**, CID 1.0's media type, replaces `application/lws+cid` for the storage description | **Code.** The storage URI and `.description` answer `application/cid` by default; `application/lws+cid` to a client that names it (divergence 18) |
+| [#277](https://github.com/w3c/lws-protocol/pull/277) | **Representations.** A data resource's contained resource description MUST include `representations`, a list of representation descriptions with a `format` (MUST) and a `size` (SHOULD), one of them in the media type the resource was last created or replaced with; it MAY describe others content negotiation produces. The vocabulary adds `Representation` and `representations`, and the context scopes `format` and `size` inside them | **Code.** A data resource member carries `"representations": [{"format", "size"}]`, the one representation it is stored in, and no `format` or `size` of its own; its RDF in the profile has the representation as a blank node, through the bundled context, now the Working Group's build of 30 November (sha256 `e9cbd524…`). `LwsJson.formatOf`/`sizeOf` read a listing from any draft, for the app and the MCP tools |
+| [#299](https://github.com/w3c/lws-protocol/pull/299) | **The LWS OAuth Profile.** Core's Authentication and Authorization sections moved, with their numbering, into `lws10-oauth`; core requires a server to conform to it and allows additional authorization mechanisms | Nothing on the wire: citations name the profile |
+| [#301](https://github.com/w3c/lws-protocol/pull/301), [#293](https://github.com/w3c/lws-protocol/pull/293), [#316](https://github.com/w3c/lws-protocol/pull/316), [#319](https://github.com/w3c/lws-protocol/pull/319) | The `401` example names `invalid_token` alone; editorial; tooling | Nothing |
+
+Verified: HalcyonLWS's 602 tests (538 + 49 + 15), with new and changed ones for every row above, and the MCP
+module's LWS tests. Touchstone `78802a6` (its D-0115/D-0116 definitions, these specifications, 221 tests), run
+locally by its `targetservers/run-all.sh` against a target image of this branch's jar: run `ceaf2bf9`,
+**203 passed, 1 failed, 17 inapplicable, conformant**. The failure is a MAY, `type-search-safe`: the
+container's entity tag moved between two searches, and the same test passed when the index module ran alone
+(run `96048049`, 37 passed), so it is a write made in the background (the metadata scanner finishing after
+the type was indexed) racing the test under load, not the search.
+
 ## The LWS test suite
 
 The suite was a declarative manifest with no runner: `lws10/manifest.yaml` @ `b8cb134`, every entry
@@ -141,10 +167,11 @@ Each of these is a choice, with the reason it was made. None is an oversight.
    resource — the storage's canonical URI prefixes every resource it contains, which is what lets a
    token whose `aud` names the storage cover each of them — so `Accept` chooses. lws10-core settles
    the default ("MUST return a document that conforms to the storage description resource data model
-   with a media type of `application/lws+cid`, unless content negotiation requires a different
-   format"): no `Accept`, a wildcard, a browser's default and `application/lws+cid` get the
-   description, and a request that names one of the container's own formats (`application/lws+json`,
-   `ld+json`, `json`, or an RDF syntax) and not `application/lws+cid` gets the root listing — every
+   with a media type of `application/cid`, unless content negotiation requires a different
+   format"): no `Accept`, a wildcard, a browser's default and `application/cid` (or the earlier
+   drafts' `application/lws+cid`) get the description, and a request that names one of the
+   container's own formats (`application/ld+json`, `lws+json`, `json`, or an RDF syntax) and not a CID
+   type gets the root listing — every
    container client names its format. The description is also served at the reserved `.description`
    path, which predates the requirement and is kept for existing clients. (Until the 19 October
    re-check this paragraph said the opposite of the code — that a wildcard got the listing; the code
@@ -252,6 +279,14 @@ Each of these is a choice, with the reason it was made. None is an oversight.
     ancestor (`LwsServlet.putMirror`). A client that follows lws10-core never meets it, as it creates
     with `POST`, one level at a time.
 
+18. **The media types of the drafts before 23 November 2026 are still answered.** A client that ranks
+    `application/lws+json` above JSON-LD gets the same document under that name, a client that names
+    `application/lws+cid` gets the storage description under it, and subscriptions and access documents
+    are still accepted as `application/lws+json` (and `application/json`). Halcyon's own clients, the
+    other LWS servers and the deployed lws-client libraries moved at different times, and a storage that
+    stopped answering the old names would cut off every client not yet updated; nothing changes for a
+    client of the current drafts, which gets JSON-LD in the profile and `application/cid`.
+
 ## Open items
 
 - **lws10-authn-saml** — SAML 2.0 assertions. Not implemented, and there is no SAML relying party
@@ -280,7 +315,7 @@ Each of these is a choice, with the reason it was made. None is an oversight.
   over the store and the profile RDF of a listing therefore name `size` differently. Aligning the
   store needs a migration of every resource graph.
 - **Re-check against newer drafts.** Clone `w3c/lws-protocol` fresh and
-  `git log db64f56..` over `lws10-core`, `lws10-index`, `lws10-notifications-webhook`,
+  `git log 81768d3..` over `lws10-core`, `lws10-oauth`, `lws10-index`, `lws10-notifications-webhook`,
   `lws10-authn-*` and `lws10-vocab` — and read each PR's *whole* diff, not its title: #228 was
   recorded here by its headline and its second half was missed. Then pull
   `lws-contrib/lws-test-suite` and `git log 7a2ba98..` over `lws10/`; a new or changed entry belongs

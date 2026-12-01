@@ -14,7 +14,7 @@ import java.util.function.Supplier;
 /**
  * One storage's OAuth 2.0 Protected Resource Metadata (RFC 9728), which every {@code 401} from the
  * storage points to with the {@code resource_metadata} parameter of its challenge. Since the drafts of
- * 19 October 2026 (w3c/lws-protocol#256) lws10-core §Authorization Server Discovery requires that
+ * 19 October 2026 (w3c/lws-protocol#256) lws10-oauth §Authorization Server Discovery requires that
  * parameter of a conforming challenge — it replaced {@code as_uri} and {@code realm} — and
  * §Protected Resource Metadata requires the document it names to conform to RFC 9728.
  *
@@ -38,7 +38,7 @@ import java.util.function.Supplier;
  *
  * <p><b>What.</b> {@code resource} is the URL the client requested, character for character: RFC 9728
  * §3.3 has a client discard metadata whose {@code resource} is not identical to the URL it derived the
- * metadata URL from, and lws10-core §Discovery Validation by a Client repeats the rule. So both
+ * metadata URL from, and lws10-oauth §Discovery Validation by a Client repeats the rule. So both
  * directions work on the raw request URI — still percent-encoded, as the client sent it — and never
  * decode and re-encode. {@code authorization_servers}, which lws10-core makes REQUIRED with the issuer
  * of at least one authorization server, names the one whose tokens this storage accepts, as

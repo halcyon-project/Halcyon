@@ -46,10 +46,20 @@ public final class LwsClient implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
-    private static final String LWS_JSON = "application/lws+json";
+    /**
+     * What every LWS document is read as: JSON-LD in the LWS profile, which lws10-core requires a
+     * server to honour since w3c/lws-protocol#307, and {@code application/lws+json}, its name in the
+     * drafts before 23 November 2026, for a storage that has not moved yet.
+     */
+    private static final String ACCEPT_LWS =
+            "application/ld+json; profile=\"https://www.w3.org/ns/lws/v1\", application/lws+json;q=0.9";
 
-    /** The storage description's media type: a CID document extended with the LWS vocabulary. */
-    private static final String LWS_CID = "application/lws+cid";
+    /**
+     * What a storage description is read as: a CID document, {@code application/cid} since
+     * w3c/lws-protocol#306, {@code application/lws+cid} before it, and the JSON forms as a fallback.
+     */
+    private static final String ACCEPT_DESCRIPTION =
+            "application/cid, application/lws+cid;q=0.9, application/ld+json;q=0.8, application/json;q=0.7";
     private static final String LWS_QUERY_JSON = "application/lws-query+json";
 
     private final transient HttpClient http;
@@ -92,23 +102,23 @@ public final class LwsClient implements Serializable {
     }
 
     public Result get(String uri) {
-        return send(builder(uri).GET().header("Accept", LWS_JSON).build());
+        return send(builder(uri).GET().header("Accept", ACCEPT_LWS).build());
     }
 
     /**
      * Fetch a storage's description the way lws10-core says to: dereference the storage URI asking
-     * for {@code application/lws+cid}.
+     * for {@code application/cid}.
      *
      * <p>That is the only portable way to reach it. A storage's description has no reserved path a
      * client may construct — this storage happens to serve one at {@code .description}, but a
      * conforming storage need not — and the storage URI itself is what a client is given, whether by
      * configuration or by the {@code rel="…lws#storage"} link on any response. The JSON forms are
-     * offered as a fallback because the {@code +cid} media type is new and a storage running an
-     * older draft will not label the description with it.
+     * offered as a fallback for a storage running an older draft, which labels the description
+     * {@code application/lws+cid} or a JSON type.
      */
     public Result describeStorage(String storageUri) {
         return send(builder(storageUri).GET()
-                .header("Accept", LWS_CID + ", " + LWS_JSON + ";q=0.9")
+                .header("Accept", ACCEPT_DESCRIPTION)
                 .build());
     }
 
@@ -119,7 +129,7 @@ public final class LwsClient implements Serializable {
     public Result head(String uri) {
         return send(builder(uri)
                 .method("HEAD", HttpRequest.BodyPublishers.noBody())
-                .header("Accept", LWS_JSON)
+                .header("Accept", ACCEPT_LWS)
                 .build());
     }
 
@@ -218,7 +228,7 @@ public final class LwsClient implements Serializable {
     public Result put(String uri, String contentType, byte[] body, String ifMatch) {
         HttpRequest.Builder b = builder(uri)
                 .PUT(HttpRequest.BodyPublishers.ofByteArray(body == null ? new byte[0] : body))
-                .header("Accept", LWS_JSON);
+                .header("Accept", ACCEPT_LWS);
         if (contentType != null) {
             b.header("Content-Type", contentType);
         }
@@ -232,7 +242,7 @@ public final class LwsClient implements Serializable {
     public Result post(String container, String slug, String contentType, byte[] body,
             boolean asContainer) {
         HttpRequest.Builder b = builder(container)
-                .header("Accept", LWS_JSON)
+                .header("Accept", ACCEPT_LWS)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body == null ? new byte[0] : body));
         if (contentType != null) {
             b.header("Content-Type", contentType);
@@ -252,7 +262,7 @@ public final class LwsClient implements Serializable {
      * destroying a resource that changed after the user looked at it.
      */
     public Result delete(String uri, String etag, boolean recursive) {
-        HttpRequest.Builder b = builder(uri).DELETE().header("Accept", LWS_JSON);
+        HttpRequest.Builder b = builder(uri).DELETE().header("Accept", ACCEPT_LWS);
         if (etag != null) {
             b.header("If-Match", etag);
         }
@@ -272,7 +282,7 @@ public final class LwsClient implements Serializable {
      */
     public Result query(String searchEndpoint, String filterJson) {
         return send(builder(searchEndpoint)
-                .header("Accept", LWS_JSON)
+                .header("Accept", ACCEPT_LWS)
                 .header("Content-Type", LWS_QUERY_JSON)
                 .method("QUERY", HttpRequest.BodyPublishers.ofString(filterJson))
                 .build());

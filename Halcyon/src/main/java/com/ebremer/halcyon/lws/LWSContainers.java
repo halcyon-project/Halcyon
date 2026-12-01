@@ -85,8 +85,8 @@ import org.apache.wicket.request.http.WebResponse;
  * APIs of LWS, nothing else. In particular:
  *
  * <ul>
- *   <li>Container listings are {@code GET} with {@code Accept:
- *       application/lws+json}; what a listing shows is what ACP grants
+ *   <li>Container listings are {@code GET} for JSON-LD in the LWS profile (or
+ *       {@code application/lws+json} from a storage on an earlier draft); what a listing shows is what ACP grants
  *       <em>this</em> user, and a 403 is rendered verbatim.</li>
  *   <li>Pagination follows the protocol: the storage serves fixed-size pages
  *       whose {@code first}/{@code prev}/{@code next}/{@code last} cursors ride
@@ -614,7 +614,7 @@ public class LWSContainers extends BasePage {
                 o.getString("id", ""),
                 container,
                 com.ebremer.lws.json.LwsJson.formatOf(o),
-                o.containsKey("size") ? o.getJsonNumber("size").longValue() : null,
+                com.ebremer.lws.json.LwsJson.sizeOf(o),
                 o.getString("modified", ""),
                 Set.copyOf(types));
     }
@@ -1377,7 +1377,7 @@ public class LWSContainers extends BasePage {
                             .add("target", Json.createObjectBuilder()
                                     .add("value", Json.createArrayBuilder().add(uri)))))
                     .build();
-            LwsClient.Result r = client().post(endpoint, null, "application/lws+json",
+            LwsClient.Result r = client().post(endpoint, null, "application/ld+json; profile=\"https://www.w3.org/ns/lws/v1\"",
                     doc.toString().getBytes(StandardCharsets.UTF_8), false);
             message = r.status() == 201
                     ? "Request recorded" + (r.location() != null ? " as " + r.location() : "")

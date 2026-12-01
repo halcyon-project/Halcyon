@@ -125,7 +125,7 @@ public class LwsStorageConfiguration {
     }
 
     /**
-     * Mount the three endpoints lws10-core's authorization framework needs: the RFC 8414 metadata
+     * Mount the three endpoints the LWS OAuth Profile's (lws10-oauth) authorization framework needs: the RFC 8414 metadata
      * at {@code /.well-known/lws-configuration}, the RFC 8693 token endpoint, and the
      * {@code jwks_uri} that publishes the access-token verification key.
      *

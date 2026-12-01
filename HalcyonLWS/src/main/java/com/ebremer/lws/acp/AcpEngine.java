@@ -205,7 +205,9 @@ public final class AcpEngine {
      *
      * <ul>
      *   <li>{@code format}: the resource's media type, by essence, is one of the values; a
-     *       container's is {@code application/lws+json};</li>
+     *       container's is {@code application/ld+json}, its representation being JSON-LD in the LWS
+     *       profile (w3c/lws-protocol#307), or {@code application/lws+json}, the earlier drafts'
+     *       name for it, so that a constraint written for them still holds;</li>
      *   <li>{@code type}: the LWS type its {@code rel="type"} link names is one of the values;</li>
      *   <li>{@code client}: the requesting client is one of the values;</li>
      *   <li>{@code purpose}, or anything else: never. The draft does not say how a request states
@@ -227,24 +229,38 @@ public final class AcpEngine {
                 case "client" -> ctx.clientId();
                 default -> null;
             };
-            if (actual == null || !values.contains(actual)) {
+            if (actual == null || !(values.contains(actual)
+                    || (CONTAINER_FORMAT.equals(actual) && isContainer(target) && values.contains(EARLIER_CONTAINER_FORMAT)))) {
                 return false;
             }
         }
         return true;
     }
 
-    /** A resource's media type by essence; a container is served as application/lws+json. */
+    /**
+     * A resource's media type by essence; a container is served as JSON-LD in the LWS profile,
+     * {@code application/ld+json}.
+     */
     private String resourceFormat(Resource target) {
         Model g = store.raw().getNamedModel(target.getURI());
         if (g.contains(target, RDF.type, LWS.Container)) {
-            return "application/lws+json";
+            return CONTAINER_FORMAT;
         }
         Statement f = g.getProperty(target, Terms.format);
         if (f == null) {
             f = g.getProperty(target, Terms.legacyMediaType);
         }
         return f == null ? null : mediaTypeEssence(f.getString());
+    }
+
+    /** A container's format: its representation is JSON-LD in the LWS profile. */
+    private static final String CONTAINER_FORMAT = "application/ld+json";
+
+    /** A container's format as the drafts before 23 November 2026 named it. */
+    private static final String EARLIER_CONTAINER_FORMAT = "application/lws+json";
+
+    private boolean isContainer(Resource target) {
+        return store.raw().getNamedModel(target.getURI()).contains(target, RDF.type, LWS.Container);
     }
 
     /** The LWS type a resource's {@code rel="type"} link names. */

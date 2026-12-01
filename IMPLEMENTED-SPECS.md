@@ -49,6 +49,12 @@ subset — e.g. read-only, one profile, or client-of) · ○ vocabulary / refere
 > published as `WD-lws10-core-20261109`). Their one normative change, #263 (a create in a container that
 > does not exist is *Target Not Found*, `404`), needed no code; the disk mirror's creating `PUT` is now
 > recorded as a divergence._
+>
+> _Revised 2026-12-01: brought to the specifications as they stood on 30 November 2026
+> (`w3c/lws-protocol` @ `81768d3`, core `WD-lws10-core-20261123` and the new LWS OAuth Profile): every LWS
+> document is JSON-LD in the LWS profile instead of `application/lws+json` (#307), the storage description
+> is `application/cid` (#306), and a container member describes its `representations` (#277); the earlier
+> drafts' media types are still answered to clients that ask for them._
 
 ---
 
@@ -59,7 +65,7 @@ lws10-notifications-webhook"*); the `Halcyon` web app is an LWS *client* (the St
 `com.ebremer.halcyon.lws.*`).
 
 The LWS drafts are unofficial proposals and they move. The revision the code follows —
-[`w3c/lws-protocol`](https://github.com/w3c/lws-protocol) @ `db64f56`, **9 November 2026** — together
+[`w3c/lws-protocol`](https://github.com/w3c/lws-protocol) @ `81768d3`, **30 November 2026** — together
 with every deliberate divergence from it, and how the
 [LWS 1.0 test suite](https://github.com/lws-contrib/lws-test-suite) fares against it, is recorded in
 [`docs/lws/conformance.md`](docs/lws/conformance.md).
@@ -73,7 +79,7 @@ with every deliberate divergence from it, and how the
 | [LWS 1.0 Authentication Suite: OpenID Connect](https://w3c.github.io/lws-protocol/lws10-authn-openid/) | ● | HalcyonLWS | An ID Token as an authentication credential: `sub` dereferenced to a controlled identifier document that names `iss` as its `lws:OpenIdProvider`, `azp` as the client identifier. Exchangeable at the token endpoint, and (optionally) presentable directly. `auth/oidc/*`. |
 | [LWS 1.0 Authentication Suite: Self-signed Identity using Controlled Identifiers](https://w3c.github.io/lws-protocol/lws10-authn-ssi-cid/) | ● | HalcyonLWS | A JWT the subject signs itself (`sub` = `iss` = `client_id`), subject token type `...:jwt`: the subject dereferenced to its controlled identifier document (HTTPS fetched and SSRF-checked, `did:web` from its HTTPS URL, `did:key` derived locally), the `kid` selecting an `authentication` method (`JsonWebKey` or `Multikey`, not revoked or expired), `aud` naming the authorization server (or the storage, when presented directly). `auth/cid/*`. |
 | LWS 1.0 Core — Access Requests & Grants | ◐ | HalcyonLWS | ODRL access requests and grants that install/remove real ACP policies, with the target matcher checked and every access-profile constraint enforced (`purpose` fails closed). `sharing/AccessSharing`. |
-| LWS `application/lws+json` and `application/lws+cid` representations | ● | HalcyonLWS | Native (no runtime `@context` fetch — the normative context URI is not yet published, which lws10-core also advises against relying on). Containers also in the **LWS profile** (#253) as `ld+json`, Turtle, N-Triples, N-Quads and TriG: the lws+json read as JSON-LD with the bundled Working Group context, so isomorphic by construction. `json/LwsJson`, `json/LwsRdf`, `http/Negotiation`, `vocab/Terms`. |
+| LWS JSON-LD in the LWS profile (`application/ld+json; profile="https://www.w3.org/ns/lws/v1"`, #307) and `application/cid` representations (and the earlier drafts' `application/lws+json`, `application/lws+cid`) | ● | HalcyonLWS | Native (no runtime `@context` fetch — the normative context URI is not yet published, which lws10-core also advises against relying on). Containers also in the **LWS profile** (#253) as Turtle, N-Triples, N-Quads and TriG: the JSON-LD read with the bundled Working Group context, so isomorphic by construction. `json/LwsJson`, `json/LwsRdf`, `http/Negotiation`, `vocab/Terms`. |
 | LWS ContentStore SPI (S3 backend) | ◐ | HalcyonLWS-S3 | An out-of-tree `ContentStoreProvider` implementation; in-house SPI, not a public standard. `S3ContentStoreProvider`. |
 
 ---
@@ -132,7 +138,7 @@ a plain bearer check: OIDC discovery, dynamic client registration, PKCE, refresh
 | RFC 9421 — HTTP Message Signatures | ● | HalcyonLWS | Signs outbound webhook deliveries (ECDSA P-256 / `ES256`); key published in the storage description. |
 | Solid-OIDC (WebID-OIDC profile) | ◐ | HalcyonLWS, Halcyon | Interop only. Login binds a typed **CID URL** to the OP its controlled identifier document names as `lws:OpenIdProvider` (the LWS mechanism; `solid:oidcIssuer` is not read), and accepts an ID Token that asserts that CID URL as `sub` or as the Solid-OIDC `webid` claim. An LWS profile ported from the `lws-authn` Keycloak extension. `auth/oidc/CidOidcLogin`, `auth/oidc/CidResolver`. |
 | WebID | ◐ | HalcyonLWS, Halcyon | Interop only. Agent identity is a URI (a CID URL under LWS), the identifier used in WAC/ACP policies; a Solid `webid` claim is honoured, and a WebID profile is read only as a CID document. |
-| W3C Controlled Identifiers 1.0 (CID) | ◐ | HalcyonLWS | Two roles: the **storage description is a CID document** (`application/lws+cid`, `@context [cid/v1, lws/v1]`, `verificationMethod` + `authentication`), and CID URL→OP resolution reads a subject's `service` / `serviceEndpoint` of type `lws:OpenIdProvider` (Turtle/JSON-LD/RDF-XML). `json/LwsJson`, `auth/oidc/CidResolver`. |
+| W3C Controlled Identifiers 1.0 (CID) | ◐ | HalcyonLWS | Two roles: the **storage description is a CID document** (`application/cid`, `@context [cid/v1, lws/v1]`, `verificationMethod` + `authentication`), and CID URL→OP resolution reads a subject's `service` / `serviceEndpoint` of type `lws:OpenIdProvider` (Turtle/JSON-LD/RDF-XML). `json/LwsJson`, `auth/oidc/CidResolver`. |
 | W3C Verifiable Credentials (data model) | ○ | HalcyonLWS | Only as an ACP matcher attribute (`acp:vc`) — VC identifiers usable when scoping a policy. `vocab/ACP`. |
 | SSRF-hardened outbound fetch | ◐ | HalcyonLWS | Every discovery/registration/CID fetch is guarded (private/loopback/CGN ranges refused, no redirects). *In-house control.* `auth/oidc/SsrfGuard`. |
 
@@ -159,7 +165,7 @@ Backed by Apache Jena (6.1.0) across all modules.
 |---|---|---|---|
 | RDF 1.1 (data model) | ● | all | |
 | RDF 1.1 Turtle | ● | all | Read & write. |
-| JSON-LD 1.1 | ● | halcyon-core, Halcyon, HalcyonLWS | Titanium JSON-LD (expand/frame); HalcyonLWS reads a container's `application/lws+json` as JSON-LD with the bundled LWS context (the LWS profile) and maps its other documents to RDF by hand, never fetching a context. |
+| JSON-LD 1.1 | ● | halcyon-core, Halcyon, HalcyonLWS | Titanium JSON-LD (expand/frame); HalcyonLWS reads a container's JSON-LD with the bundled LWS context (the LWS profile) and maps its other documents to RDF by hand, never fetching a context. |
 | RDF/XML | ● | halcyon-core, HalcyonLWS | Read & write (incl. XMP packets; CID documents). |
 | N-Triples / N-Quads, TriG | ● | halcyon-core, HalcyonLWS | Via Jena RIOT. |
 | RDF Schema (RDFS) | ○ | Halcyon, halcyon-core | Vocabulary + RDF container/collection model. |

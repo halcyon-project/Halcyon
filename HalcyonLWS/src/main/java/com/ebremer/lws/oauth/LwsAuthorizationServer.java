@@ -14,7 +14,7 @@ import org.slf4j.LoggerFactory;
 /**
  * This deployment's embedded LWS authorization server, assembled once at startup.
  *
- * <p>lws10-core's authorization framework has three moving parts and they have to agree: the
+ * <p>The LWS OAuth Profile's (lws10-oauth) authorization framework has three moving parts and they have to agree: the
  * metadata document a client discovers, the token endpoint that issues, and the validator each
  * storage checks with. One object owns all three so they cannot disagree — the signing key the
  * endpoint uses is the verification key the validator holds and the key the {@code jwks_uri}

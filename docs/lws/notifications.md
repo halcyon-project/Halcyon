@@ -10,7 +10,7 @@ verify they genuinely came from the storage.
 ```
 POST {root}.notifications/subscriptions
 Authorization: Bearer <jwt>
-Content-Type: application/lws+json
+Content-Type: application/ld+json; profile="https://www.w3.org/ns/lws/v1"
 
 {
   "type": "WebhookSubscription",
@@ -115,7 +115,7 @@ authenticates the body, not just the request line.
 The verifying key is published in the **storage description**, so a receiver needs no out-of-band key
 exchange — and it needs no configuration either, because the `keyid` is itself the route to the key:
 strip the fragment and the remainder is the storage identifier, which dereferences to the description
-(`GET {root}` with `Accept: application/lws+cid`, or `GET {root}.description`):
+(`GET {root}` with `Accept: application/cid`, or `GET {root}.description`):
 
 ```json
 "verificationMethod": [

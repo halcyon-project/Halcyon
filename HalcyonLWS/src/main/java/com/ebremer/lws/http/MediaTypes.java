@@ -5,20 +5,32 @@ package com.ebremer.lws.http;
  */
 public final class MediaTypes {
 
-    /** The LWS media type. Container representations MUST support it. */
+    /**
+     * The LWS media type of the drafts before 23 November 2026, when container representations had
+     * to support it; w3c/lws-protocol#307 replaced it with {@link #LWS_JSONLD}. The same document is
+     * still served under this name to a client that ranks it above JSON-LD, and request bodies are
+     * still accepted in it, so clients of the earlier drafts keep working.
+     */
     public static final String LWS_JSON = "application/lws+json";
 
     /**
      * The storage-description media type: a document that is a specialization of a W3C
      * Controlled Identifier document extended with the LWS vocabulary.
      *
-     * <p>A request for the storage URI MUST be answered with this type unless content
-     * negotiation requires another (lws10-core §Discovery and Binding). It was
-     * {@code application/lws+json} until w3c/lws-protocol#183 made the description a CID
-     * document; the description is still offered as {@code application/lws+json} and Turtle
-     * through negotiation, which is the "other representations MAY be available" allowance.
+     * <p>This is the name the drafts gave it from w3c/lws-protocol#183, which made the description a
+     * CID document, until #306 (the core Working Draft of 23 November 2026) replaced it with CID
+     * 1.0's own {@link #CID}. It is still served to a client that asks for it by name.
      */
     public static final String LWS_CID = "application/lws+cid";
+
+    /**
+     * A controlled identifier document (CID 1.0): the storage description's media type since
+     * w3c/lws-protocol#306. A request for the storage URI MUST be answered with it unless content
+     * negotiation requires another (lws10-core, Discovery and Binding); the description is also
+     * offered as {@link #LWS_CID}, {@code application/ld+json}, {@code application/json} and Turtle
+     * through negotiation, the "other representations MAY be available" allowance.
+     */
+    public static final String CID = "application/cid";
 
     /**
      * Two more labels for the {@code application/lws+json} document, which is JSON-LD and JSON.
@@ -41,6 +53,14 @@ public final class MediaTypes {
      * It is also the URI of the LWS JSON-LD context, which is a separate matter.
      */
     public static final String LWS_PROFILE = "https://www.w3.org/ns/lws/v1";
+
+    /**
+     * JSON-LD in the LWS profile: the media type, with its parameter, of every LWS document since
+     * w3c/lws-protocol#307 (the core Working Draft of 23 November 2026) — container representations,
+     * which MUST support it, subscriptions, notifications, access requests and grants, the type index
+     * and search results. Its {@code Content-Type} always names the profile.
+     */
+    public static final String LWS_JSONLD = LD_JSON + "; profile=\"" + LWS_PROFILE + "\"";
 
     /**
      * The RDF syntaxes an LWS document's RDF is offered in. lws10-core names all four, with
@@ -142,12 +162,13 @@ public final class MediaTypes {
      * <p>The storage URI and the storage root container are the same resource here, so a GET on
      * it has two honest answers. lws10-core settles which one is the default: "Requests for the
      * storage URI MUST return a document that conforms to the storage description resource data
-     * model with a media type of {@code application/lws+cid}, unless content negotiation requires
-     * a different format." So the description is the answer to no {@code Accept}, to a wildcard,
-     * to a browser's default and to {@code application/lws+cid} itself; the container listing is
-     * the answer only when the client names one of the container's own formats
-     * ({@code application/lws+json}, {@code application/ld+json}, {@code application/json} or one
-     * of the RDF syntaxes, with or without the LWS profile) and not the CID type. Every container
+     * model with a media type of {@code application/cid}, unless content negotiation requires a
+     * different format." So the description is the answer to no {@code Accept}, to a wildcard, to a
+     * browser's default and to {@code application/cid} (or the earlier drafts'
+     * {@code application/lws+cid}) itself; the container listing is the answer only when the client
+     * names one of the container's own formats ({@code application/ld+json},
+     * {@code application/lws+json}, {@code application/json} or one of the RDF syntaxes, with or
+     * without the LWS profile) and not a CID type. Every container
      * client names its format, which is how Halcyon's own {@code LwsClient} has always read the
      * root.
      */
@@ -156,7 +177,7 @@ public final class MediaTypes {
             return true;
         }
         String a = accept.toLowerCase();
-        if (a.contains(LWS_CID)) {
+        if (a.contains(CID) || a.contains(LWS_CID)) {
             return true;
         }
         return !(a.contains(LWS_JSON) || a.contains(LD_JSON) || a.contains(JSON) || a.contains(TURTLE)
@@ -168,19 +189,23 @@ public final class MediaTypes {
      * in: {@code application/lws+cid}, the JSON family, or Turtle.
      */
     public static boolean admitsStorageDescription(String accept) {
-        return admits(accept, LWS_CID) || admitsLwsJson(accept) || admits(accept, TURTLE);
+        return admits(accept, CID) || admits(accept, LWS_CID) || admitsLwsJson(accept) || admits(accept, TURTLE);
     }
 
     /**
-     * Pick the {@code Content-Type} for the storage description. {@code application/lws+cid} is
-     * the default — the type lws10-core requires of a response to the storage URI — and the
-     * JSON forms are offered to a client that asks for one by name.
+     * Pick the {@code Content-Type} for the storage description. {@code application/cid} is the
+     * default — the type lws10-core requires of a response to the storage URI — and
+     * {@code application/lws+cid} (the drafts before 23 November 2026) and the JSON forms are
+     * offered to a client that asks for one by name.
      */
     public static String negotiateDescription(String accept) {
         if (accept == null || accept.isBlank()) {
-            return LWS_CID;
+            return CID;
         }
         String a = accept.toLowerCase();
+        if (a.contains(CID)) {
+            return CID;
+        }
         if (a.contains(LWS_CID)) {
             return LWS_CID;
         }
@@ -193,7 +218,7 @@ public final class MediaTypes {
         if (a.contains(JSON)) {
             return JSON;
         }
-        return LWS_CID;
+        return CID;
     }
 
     /**

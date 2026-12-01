@@ -18,7 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * OAuth 2.0 Token Exchange (RFC 8693), as lws10-core §Authorization specifies it: a client presents
+ * OAuth 2.0 Token Exchange (RFC 8693), as lws10-oauth §Authorization specifies it: a client presents
  * an authentication credential as the {@code subject_token} and a storage as the {@code resource},
  * and receives an RFC 9068 access token for that storage.
  *
