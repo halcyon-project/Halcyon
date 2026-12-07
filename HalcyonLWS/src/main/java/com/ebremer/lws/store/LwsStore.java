@@ -108,6 +108,11 @@ public final class LwsStore {
         return ds.getNamedModel(LWSX.ACP_GRAPH);
     }
 
+    /** All ODRL policies: each resource's own, the root's seeded one, and access grants'. Never served directly. */
+    public Model odrl() {
+        return ds.getNamedModel(LWSX.ODRL_GRAPH);
+    }
+
     /** The module's long-lived secrets. Never served — it holds a private key. */
     public Model keys() {
         return ds.getNamedModel(LWSX.KEYS_GRAPH);
