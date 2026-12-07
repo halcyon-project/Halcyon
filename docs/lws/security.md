@@ -244,31 +244,42 @@ name wins when both are present. A pre-arranged client keeps sending `/webid-cal
 URI until `lws-oidc.json` names it with `cidLoginClientId`, so a registration made the old way keeps
 matching: register `{site}/cid-callback` at the OP first, then rename the key.
 
-## Authorization (ACP)
+## Authorization
 
-### Access modes
+### Choosing the policy language
 
-| Mode | Grants |
-|---|---|
-| `acl:Read` | read a resource / list a container |
-| `acl:Append` | add a child to a container (create) |
-| `acl:Write` | replace / patch / delete; **implies `Append`** (one-way) |
-| `acl:Control` | read and replace the resource's ACR (`.acr`) — i.e. manage its policy |
+lws10-core leaves the policy language to the server. This one speaks two, chosen for the whole server
+with `:LWSAccessControl` in `settings.ttl` ([configuration.md](configuration.md#access-control)):
 
-The HTTP layer maps each operation to the mode it demands:
+- **`"odrl"` — the default.** ODRL 2.2 policies in the LWS ODRL access profile (lws10-odrl-profile, the
+  `odrl-profile` proposal of w3c/lws-protocol), evaluated by `OdrlEngine` from `urn:lws:odrl`.
+- **`"acp"`.** Solid Access Control Policies, evaluated by `AcpEngine` from `urn:lws:acp` (below).
 
-| Operation | Mode demanded |
-|---|---|
-| GET / HEAD / list | `Read` |
-| POST (create child) | `Append` on the **container** |
-| PUT / PATCH | `Write` on the resource |
-| DELETE | `Write` on the resource **and** `Append` on the parent |
-| PATCH `.meta` changing `up` (a move) | what a DELETE of the resource needs — for a container, `Write` on every descendant too — **and** `Append` on the destination |
-| GET/PUT `.acr` | `Control` |
+From the outside the two are interchangeable: a resource's own policy is its `.acr` auxiliary resource
+in either (advertised as `Link: <{resource}.acr>; rel="acl"`, read and replaced under control with a mandatory
+conditional `PUT`), the storage root is seeded with the same two grants in either (everything to
+`:LWSOwner`, everything over a resource to whoever created it), and the SPARQL views (`/rdf2`,
+`LwsSparql`), search, notifications and access grants all decide through the configured engine
+(`AccessEngine`). The two keep their policies apart and only the configured one is enforced: starting in
+one language with the other's policies in the store logs a warning that they are **not** enforced.
+Deleting a resource purges, and a move renames, its policies in both.
 
-Creation is authorized against the **container**, not the not-yet-existing child. Deletion touches the
-parent's `items`, so it needs a mode on the parent too. These checks run at the HTTP layer *and*, for
-mutations, are re-verified with a fresh engine inside the commit transaction.
+### Operations
+
+Every check asks for an **operation** (`Operation`): the profile's four actions plus control. Each
+language names them its own way:
+
+| Operation | HTTP | ODRL action | ACP mode |
+|---|---|---|---|
+| read | GET / HEAD / list | `read` | `acl:Read` |
+| create | POST into a container; the disk mirror's PUT of a new path (and each container made on the way) | `create` (`lws:create`) on the **container**, judged with the new resource | `acl:Append` on the container |
+| modify | PUT / PATCH of an existing resource; a linkset PATCH | `modify` | `acl:Write` |
+| delete | DELETE (and every descendant, for `Depth: infinity`) | `delete` on the resource | `acl:Write` on the resource **and** `acl:Append` on its container |
+| control | GET / PUT `.acr` | `grantUse` | `acl:Control` |
+| move (PATCH `.meta` changing `up`) | delete of the resource (a container's whole subtree) **and** create in the destination, judged with the resource as it is | | |
+
+Creation is authorized against the **container**, not the not-yet-existing child. These checks run at the
+HTTP layer *and*, for mutations, are re-verified with a fresh engine inside the commit transaction.
 
 **A move** (w3c/lws-protocol#237) is authorized as lws10-core requires: the agent must be allowed to
 delete the resource and to create in the destination, and, for a container, to delete it recursively.
@@ -276,17 +287,123 @@ The whole subtree is checked before anything changes, and a failure does not say
 refused. A destination the agent holds no mode on is refused with the same `409` as one that does not
 exist, so a move is no probe for containers it cannot see. Because inheritance follows the parent chain,
 **a move can change who may read a resource, in either direction, without any policy being edited** —
-the security consideration lws10-core spells out; the resource's own ACR (and any grant policy installed
-on it) travels with it, the ancestors' member policies do not, and the ACP epoch is bumped so that no
-cached decision outlives the move. On the disk mirror a move renames the resource, and the ACR's
-`acp:resource` objects and `.acr` nodes are rewritten to the new URIs; `acp:agent` values are never
-rewritten, since they name agents, not resources. The `301` from a previous URI is given only to an agent
+the security consideration lws10-core spells out; the resource's own policy (and any grant policy installed
+on it) travels with it, the ancestors' collection or member policies do not, and the policy epoch is
+bumped so that no cached decision outlives the move. On the disk mirror a move renames the resource, and
+its policies are rewritten to the new URIs in both languages — ODRL targets, collection sources and the
+`{resource}.acr` policy's nodes; ACP's `acp:resource` objects and `.acr` nodes; assignees and `acp:agent`
+values are never rewritten, since they name agents, not resources. The `301` from a previous URI is given only to an agent
 that may read the resource where it is now — anyone else gets the usual `404`/`401` — so the redirect
 discloses nothing the move hid; the records behind it are kept in `urn:lws:system`, never served.
 
-### How a decision is computed
+### ODRL (the default)
 
-For an `(agent, resource, mode)` triple:
+A resource's **effective rules** are the rules of every policy with a target that covers it:
+
+- a **single asset** — the resource's URI — governs that resource alone ("When the resource is a container,
+  the permission does not apply to the resources contained within it");
+- an **asset collection** (`{"type": "AssetCollection", "source": container}`) governs the container and
+  everything within it, directly or indirectly (followed by `lwsx:parent`, never by the URI), narrowed by
+  its **refinements** (`format`, `type`), which are evaluated against each member, the container included.
+
+A rule **applies** to a request when its action is the operation's or encompasses it, its assignee is the
+agent, its target covers the resource, and **every** constraint is satisfied:
+
+- **Actions.** `read`, `modify`, `delete` (ODRL), `create` (`lws:create`), and `grantUse` for control —
+  ODRL's "grant the use of the Asset to third parties", which is what writing a resource's policy is.
+  Every one is `includedIn` ODRL's `use`, so a permission of `use` is a permission of **all** of them,
+  control included.
+- **Assignees.** An agent's CID URL; `http://xmlns.com/foaf/0.1/Agent`, every agent including the
+  unauthenticated (the profile's public party); and, as this storage's own party collections, ACP's
+  `acp:AuthenticatedAgent`, `acp:CreatorAgent` (the agent that created the resource) and `acp:OwnerAgent`.
+- **Constraints.** `client` (the credential's `client_id`), `purpose` and `dateTime`, which the profile
+  requires, with `eq`/`neq`/`isAnyOf`/`isAllOf`/`isNoneOf` (and the orderings for `dateTime`); `format`
+  and `type`, asked of the resource, as an access grant in the earlier drafts' shape carries them; and
+  `and`/`or`/`xone` logical constraints. **`type`** is the resource's LWS type (`lws:Container` /
+  `lws:DataResource`) and every type declared for it with `Link: <T>; rel="type"`; **`format`** is its
+  media type by essence (a container's is `application/ld+json`, which still matches the earlier
+  `application/lws+json`).
+- **Three-valued, failing closed.** A condition the storage cannot judge — a `purpose`, which no request
+  states; a `client` when the credential names none — is *unknown*: a permission applies only when its
+  conditions certainly hold, and a prohibition applies unless they certainly do not.
+
+An operation is **permitted** when some applicable permission permits it and no applicable prohibition
+prohibits it. When both apply, ODRL's **conflict strategy** decides: `perm` lets the permission override,
+`prohibit` the prohibition, and `invalid` — ODRL's default — voids the policy. All effective policies merge
+into one decision, and "if a Policy has multiple conflict property values … the entire Policy MUST be
+void" (ODRL Information Model 2.2, §2.10), so **a conflict permits only when every policy with an
+applicable rule says `perm`**; otherwise it refuses.
+
+**Create** is asked of the container with the resource to be created (`NewResource`: its `Content-Type`
+essence and its types). A single-asset target "MUST identify a container, and a resource may be created
+directly within that container"; a collection admits a create anywhere within it "provided that the
+created resource would itself be a member of the collection, including satisfying all of the collection's
+refinements". The `CREATE` reported for a container (which decides whether the agent may know it exists,
+the inbox pattern) means *something* could be created there.
+
+**The seeded root policy** (`OdrlBootstrap`) is `{root}.acr`: `read`, `modify`, `create`, `delete` and
+`grantUse` over the root's asset collection, to `:LWSOwner` and to `acp:CreatorAgent`. Nothing is
+granted to the public. An owner's edits survive a restart.
+
+#### Reading and writing a resource's ODRL policy
+
+`{resource}.acr` is the resource's own policy: one ODRL policy whose `id` is `{resource}.acr` and every
+one of whose rules targets the resource or the asset collection it is the source of — a client with
+control over one resource can write policy for it and what it contains, and for nothing else. It is
+served as the profile's JSON (`application/ld+json`), or as Turtle when only Turtle is asked for, and a
+conditional `PUT` of either replaces it (`428` without a validator, `412` on a stale one). A policy with
+no rules removes the resource's own policy; one it has none of is shown with no rules.
+
+```bash
+curl -sk "$LOC.acr" -H "Authorization: Bearer $TOK"                 # GET (control)
+curl -sk -X PUT "$LOC.acr" -H "Authorization: Bearer $TOK" \
+  -H "Content-Type: application/ld+json" -H "If-Match: $ETAG" \
+  --data-binary @policy.json                                        # replace (control)
+```
+
+A policy granting one CID URL everything but control over a container and everything in it, the public
+read access to its PNG and JPEG images, and prohibiting the first agent from deleting the container itself
+— a conflict with the first permission, which the default conflict strategy (`invalid`) resolves by
+refusing: Bob may delete what the container holds, but not the container:
+
+```json
+{
+  "@context": ["https://www.w3.org/ns/lws/v1", "https://www.w3.org/ns/lws/odrl/v1"],
+  "type": ["Set"],
+  "profile": "https://www.w3.org/TR/lws10-odrl-profile/",
+  "permission": [{
+    "action": ["read", "create", "modify", "delete"],
+    "assignee": "https://bob.example/profile#me",
+    "target": { "type": "AssetCollection", "source": "https://storage.example/projects/" }
+  }, {
+    "action": ["read"],
+    "assignee": "http://xmlns.com/foaf/0.1/Agent",
+    "target": { "type": "AssetCollection", "source": "https://storage.example/projects/",
+                "refinement": [{ "leftOperand": "format", "operator": "isAnyOf",
+                                 "rightOperand": ["image/png", "image/jpeg"] }] }
+  }],
+  "prohibition": [{
+    "action": ["delete"],
+    "assignee": "https://bob.example/profile#me",
+    "target": "https://storage.example/projects/"
+  }]
+}
+```
+
+The same in Turtle uses the ODRL IRIs (`odrl:Set`, `odrl:permission`, `odrl:target`, `odrl:source`, …)
+with `<>` naming the policy. **Anything the storage could not enforce exactly is refused `422`, never
+dropped:** a duty or obligation, a refined party or action, an action, left operand or operator outside
+the profile, a key or predicate it does not know (so a misspelt `"prohibitions"` cannot pass for a
+restriction), a policy of another profile, a `Request` or `Offer` (which grant nothing), or a target
+outside the resource. The JSON-LD contexts are not fetched: the profile's terms are mapped directly.
+
+### ACP
+
+#### How a decision is computed
+
+The modes: `acl:Read` (read), `acl:Append` (create in a container), `acl:Write` (replace, patch, delete;
+**implies `Append`**, one-way) and `acl:Control` (read and replace the `.acr`). For an
+`(agent, resource, mode)` triple:
 
 1. **Effective policies** = the resource's own ACR (`acp:accessControl`) **plus** every ancestor's ACR
    applied to members (`acp:memberAccessControl`), inherited transitively up the parent chain. The
@@ -306,7 +423,7 @@ For an `(agent, resource, mode)` triple:
 The bootstrap policy written at storage init is the starting point; see
 [configuration.md](configuration.md#owner-bootstrap).
 
-### Reading and writing a resource's policy
+#### Reading and writing a resource's ACR
 
 A resource's ACP graph is its `.acr` auxiliary resource, served as `text/turtle`. Reading or replacing
 it requires `Control`:
@@ -354,21 +471,27 @@ Representations are agent-uploaded bytes served from the storage's own origin, s
 These are specified by the LWS Access Requests and Grants (lws10-access) and its ODRL access profile
 (lws10-odrl-profile), which were core's Access Requests and Grants section until the drafts of
 3 December 2026 moved it, unchanged, into those two documents (w3c/lws-protocol#310). Two service
-endpoints let agents negotiate access without editing ACRs by hand:
+endpoints let agents negotiate access without editing policies by hand:
 
 - `POST /.access/requests` — an agent asks for access (an ODRL request). Anyone authenticated may ask.
 - `POST /.access/grants` — a **controller** grants access. Creating a grant is load-bearing: it
-  **installs a real ACP policy** on the target; deleting the grant (`DELETE /.access/grants/{id}`)
-  **removes** that policy.
+  **installs a real policy** on the target, in the storage's policy language; deleting the grant
+  (`DELETE /.access/grants/{id}`) **removes** that policy, whichever language it was installed in.
 
 Both `POST`s return `201 Created` with a `Location`. Requests and grants are stored in a hidden internal
-graph and are visible per the usual ACP rules.
+graph; a controller sees all of them, a requester their own requests, an assignee the grants made out to
+them.
 
-The ODRL action maps to an ACP mode: `read → Read`, `create → Append`, `modify`/`delete → Write`.
+Under **ODRL** each target of each access item becomes an ODRL `Agreement` of its own
+(`urn:lws:grantpolicy:{id}-{n}`): one permission with the item's actions, its assignee (`foaf:Agent` for
+the public), the granting agent as assigner, the target as a single asset, and every constraint as an ODRL
+constraint — `client eq`, `format`/`type`/`purpose isAnyOf`, `dateTime gteq` the start and `lt` the end.
+Under **ACP** the action maps to a mode: `read → Read`, `create → Append`, `modify`/`delete → Write`.
 
 ### Two safety rules
 
-1. **Enforce every constraint; fail closed where none can be met.** A **`dateTime`** grant
+1. **Enforce every constraint; fail closed where none can be met.** Under ODRL every constraint is an
+   ODRL constraint `OdrlEngine` evaluates per request, as above. Under ACP, a **`dateTime`** grant
    canonicalizes to `schema:validFrom`/`schema:expires` on the grant's ACR node (the tightest bound
    wins when there are several), and `AcpEngine.activeNow` skips that ACR outside the window. A single
    `client eq` is an `acp:client` matcher. **`format`**, **`type`** and any further `client`
@@ -378,11 +501,10 @@ The ODRL action maps to an ACP mode: `read → Read`, `create → Append`, `modi
    a resource out of a `format`-constrained grant at once. **`purpose`** is accepted and never
    satisfied: an HTTP request carries no purpose signal, so granting on one would over-grant. An
    operand or operator outside the access profile is **refused `422`**, never half-honored.
-2. **The grant's policy survives an ACR replace.** A grant installs its policy as a **separate** ACR
-   node (`urn:lws:grantacr:{id}-{n}` with `acp:resource <target>`, which the engine finds by
-   `acp:resource`), *not* by editing the target's `{target}.acr`. So a later `PUT {target}.acr` — whose
-   purge only reaches nodes reachable from `{target}.acr` — cannot accidentally wipe an outstanding
-   grant. Revoking the grant removes exactly its own closure.
+2. **The grant's policy survives a replace of the target's own.** A grant installs its policy
+   **separately** — an ODRL `Agreement` of its own, or an ACP node `urn:lws:grantacr:{id}-{n}` with
+   `acp:resource <target>` — *not* by editing `{target}.acr`, so a later `PUT {target}.acr` cannot wipe
+   an outstanding grant. Revoking the grant removes exactly what it installed.
 
 Only a `Control`-holder on the target may create a grant for it.
 
@@ -397,10 +519,11 @@ fails the already-committed grant.
 - **One `SecurityEvaluator` per request, always.** `jena-permissions`' `SecuredItemImpl.CACHE` is a
   static `ThreadLocal` whose cache key includes the evaluator instance; a shared evaluator would leak
   ALLOW decisions across users on a pooled Jetty thread.
-- `AcpEngine` reads `urn:lws:acp` and `urn:lws:system` from the **raw** dataset graph — reading them
-  through the secured wrapper would recurse forever. The wrapper unconditionally hides the internal
-  graphs from `listGraphNodes()` and every `Node.ANY` scan, so Type Search cannot leak ACLs or internal
-  storage keys.
-- Mutations run through the raw dataset after an explicit `AcpEngine` check; the secured dataset is used
+- `OdrlEngine` and `AcpEngine` read their policy graph (`urn:lws:odrl`, `urn:lws:acp`) and
+  `urn:lws:system` from the **raw** dataset — reading them through the secured wrapper would recurse
+  forever. The wrapper (`LwsSecuredDatasetGraph`) unconditionally hides the internal graphs
+  (`LWSX.INTERNAL_GRAPHS`) from `listGraphNodes()` and every `Node.ANY` scan, so a query cannot leak
+  policies or internal storage keys.
+- Mutations run through the raw dataset after an explicit `AccessEngine` check; the secured dataset is used
   for the **read** path (Type Index / Type Search), where filtering by current authorization is exactly
   what the searchindex spec requires.

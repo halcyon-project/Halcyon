@@ -10,13 +10,15 @@ Package root `com.ebremer.lws`:
 
 | Package | Responsibility |
 |---|---|
-| `vocab` | `LWS`, `ACP`, `ACL`, `AS`, `LINKSET`, `LWSX`, `SCHEMA` term constants |
+| `vocab` | `LWS`, `ODRL`, `ACP`, `ACL`, `AS`, `LINKSET`, `LWSX`, `SCHEMA` term constants |
 | `config` | `LwsSettings`, `LwsStorageConfig` (reads `settings.ttl`; reserved-path constants) |
 | `store` | `LwsStore` (owns the TDB2), `ContentStore` interface → `ShardedContentStore` / `MirrorContentStore`, `MirrorReconciler` + `MirrorWatcher` (disk↔index sync), `ResourceRegistry`, `naming/` |
 | `http` | `LwsServlet` (the request dispatcher), `MediaTypes`, `Preconditions`, `Problem`, `LinkHeader`, `Target` |
 | `json` | `LwsJson`, `LinksetJson`, `LwsRdf` (Turtle), `LwsQuery` |
 | `auth` | `BearerTokenValidator`, `AgentContext`, JWKS handling, `WWW-Authenticate` |
-| `acp` | `AcpEngine`, `AcpSecurityEvaluator`, `AcpSecuredDatasetGraph`, `AcpBootstrap`, `AccessMode`, `AcrStore` |
+| `authz` | The mechanism-neutral seam: `AccessEngine` (operations an agent may perform), `Operation`, `NewResource`, `AccessControl` (the `:LWSAccessControl` choice and its engine, seed, purge, rename), `ResourceAttributes`, and the read-only secured query view `LwsSecuredDatasetGraph` / `LwsSecurityEvaluator` |
+| `odrl` | `OdrlEngine` (the LWS ODRL access profile's evaluator), `OdrlPolicyStore`, `OdrlBootstrap`, `OdrlJson` / `OdrlRdf` (the profile's JSON and the ODRL RDF), `OdrlProfile`, `Odrl` (the policy model) |
+| `acp` | `AcpEngine`, `AcpBootstrap`, `AccessMode`, `AcrStore` |
 | `notify` | `Notifications`, webhook delivery, `HttpMessageSignatures`, `SecretStore` |
 | `search` | `SearchService`, `Cursor` (Type Index / Type Search) |
 | `scan` | `LwsMetadataScanner` (drives halcyon-core's file readers) |
@@ -40,18 +42,19 @@ Client-visible metadata for a resource lives in a **named graph whose URI is the
 `schema:size`, `as:updated`, and for containers `lws:items <child>`.
 
 Graph URI == resource URI is the load-bearing choice: `jena-permissions` receives the resource URI
-directly as the graph IRI it authorizes, so ACP and triple-level security align with no impedance
+directly as the graph IRI it authorizes, so the policy and triple-level security align with no impedance
 mismatch, and Type Index / Type Search run over a **secured** dataset and are authorization-filtered by
 construction.
 
 ### Hidden internal graphs
 
 Never served, and unconditionally hidden from `listGraphNodes()` and every `Node.ANY` scan by
-`AcpSecuredDatasetGraph`:
+`LwsSecuredDatasetGraph` (`LWSX.INTERNAL_GRAPHS`):
 
 | Graph | Holds |
 |---|---|
 | `urn:lws:system` | storage key, parent pointer, per-storage monotonic sequence, ETag, scan version; `movedTo` records of renamed resources |
+| `urn:lws:odrl` | all ODRL policies: each resource's own (`{uri}.acr`), the root's seeded one, access grants' (`urn:lws:grantpolicy:…`) |
 | `urn:lws:acp` | all ACRs, policies, matchers |
 | `urn:lws:subscriptions` | webhook subscriptions |
 | `urn:lws:keys` | the webhook signing keypair and the cursor HMAC secret (**private key material**) |
@@ -126,8 +129,8 @@ linkset's write transaction, and the two content backends are again what decides
 - **Key-minting stores** (sharded, S3) — the URI is the identity and the bytes sit under an opaque key,
   so a move is `ResourceRegistry.reparent`: the parent pointer changes, the resource leaves one `items`
   and joins the other with a fresh sequence number, both containers and their ancestors get a version
-  bump, and the ACP epoch is bumped because inherited access may have changed. Nothing else moves —
-  content, linkset, ACR, types and owner stay with the URI. The capability says `preservesIdentifier:
+  bump, and the policy epoch is bumped because inherited access may have changed. Nothing else moves —
+  content, linkset, own policy, types and owner stay with the URI. The capability says `preservesIdentifier:
   true`.
 - **The disk mirror** — the disk path *is* the URI and the disk is authoritative, so the identifier
   cannot be kept: the resource (and a container's whole subtree) is renamed under the destination,
@@ -136,8 +139,10 @@ linkset's write transaction, and the two content backends are again what decides
   `Files.move(ATOMIC_MOVE)` without replace, refused across mounts or file systems
   (`MountTable.mountWithin`) — and the index side is `ResourceRegistry.rename`, which rewrites every fact
   keyed by URI: the system graph (parents, storage keys), each resource's named graph (its URI,
-  `#fragments`, `items`), the linkset graphs, the ACRs (`AcrStore.rename`: `acp:resource` objects and
-  every `{uri}.acr` node, so installed grant policies follow), and subscription topics
+  `#fragments`, `items`), the linkset graphs, the policies in both languages (`AccessControl.rename`:
+  ODRL targets, collection sources and the nodes of each `{uri}.acr` policy, `OdrlPolicyStore.rename`;
+  ACP's `acp:resource` objects and every `{uri}.acr` node, `AcrStore.rename` — so installed grant
+  policies follow), and subscription topics
   (`Notifications.renameTopics`). `store/MoveRecords` keeps an `<old> lwsx:movedTo <new>` triple in
   `urn:lws:system` per renamed resource, which is what answers the old URIs with `301`. The capability
   says `preservesIdentifier: false`.
@@ -244,17 +249,18 @@ normalized-CNF core, so the service is conformant whichever way PR #179 lands.
 
 ## The security evaluator, per request
 
-`AcpSecurityEvaluator` (the `jena-permissions` `SecurityEvaluator` implementation) **must be a fresh
+`LwsSecurityEvaluator` (the `jena-permissions` `SecurityEvaluator` implementation, over the configured
+`AccessEngine`) **must be a fresh
 instance per request**. `SecuredItemImpl.CACHE` is a static `ThreadLocal` whose cache key includes the
 evaluator instance; a singleton evaluator reading the principal from a ThreadLocal would collide keys and
 **leak ALLOW decisions across users** on a pooled Jetty thread. One evaluator per request, always.
 
 Two related rules:
 
-- `AcpEngine` reads `urn:lws:acp` and `urn:lws:system` from the **raw** dataset graph — reading them
-  through the secured wrapper recurses forever.
-- The secured wrapper is used for the **read** path (Type Index / Type Search); all **mutations** go
-  through the raw dataset after an explicit `AcpEngine` check at the HTTP layer. The evaluator returns
+- `OdrlEngine` / `AcpEngine` read their policy graph and `urn:lws:system` from the **raw** dataset
+  graph — reading them through the secured wrapper recurses forever.
+- The secured wrapper is used for the **read** path (Type Index / Type Search, SPARQL); all **mutations**
+  go through the raw dataset after an explicit `AccessEngine` check at the HTTP layer. The evaluator returns
   `false` for Create/Update/Delete, so nothing can accidentally write through it. (A create authorizes
   the *container*, and a brand-new resource's graph does not exist yet — neither is expressible as
   `evaluate(principal, Create, graphIRI)`.)
@@ -289,6 +295,6 @@ halcyon-core's (`FileReaderFactoryProvider` / `FileReader`), dispatched by the d
 
 ## Related documents
 
-- [security.md](security.md) — the ACP model and the access-request/grant fail-closed rules.
+- [security.md](security.md) — the ODRL and ACP models and the access-request/grant fail-closed rules.
 - [http-api.md](http-api.md) — the external HTTP contract that this design serves.
 - [configuration.md](configuration.md) — where the TDB2 and blob roots go and why.

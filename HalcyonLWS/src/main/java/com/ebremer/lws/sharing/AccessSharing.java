@@ -51,18 +51,20 @@ import org.slf4j.LoggerFactory;
  * access. It grants nothing on its own. An <strong>access grant</strong> is the controller's answer,
  * and it is load-bearing — lws10-access: "When an access grant is created or revoked … it is
  * the responsibility of the server to adjust any underlying access policy to account for the
- * change." So creating a grant installs an ACP policy, and revoking one removes exactly that policy.
+ * change." So creating a grant installs a policy — in the storage's policy language, ODRL or ACP — and
+ * revoking one removes exactly that policy.
  *
  * <p><strong>Every access-profile constraint is enforced, and anything else fails closed.</strong>
  * The ODRL access profile (lws10-odrl-profile §8) defines five {@code leftOperand} values — {@code client},
  * {@code format}, {@code type}, {@code purpose} and {@code dateTime} — and "a server advertising
- * support for this profile MUST support" all five. A single {@code client eq} becomes an
- * {@code acp:client} matcher, and {@code dateTime} the validity window the ACP engine honours. The
- * rest are recorded on the grant's ACR node as {@link LWSX#constraint} nodes, which
- * {@code AcpEngine} evaluates on every request against the resource as it is then: {@code format}
- * against its media type, {@code type} against the LWS type its {@code rel="type"} link names,
- * {@code client} against the requesting client. A grant is a promise that "all constraints MUST be
- * satisfied", so each node must hold for the policy to apply. {@code purpose} is accepted and never
+ * support for this profile MUST support" all five. Under ODRL every one becomes an ODRL constraint of
+ * the grant's {@code Agreement}, which {@code OdrlEngine} evaluates on every request. Under ACP a
+ * single {@code client eq} becomes an {@code acp:client} matcher, {@code dateTime} the validity window
+ * the ACP engine honours, and the rest {@link LWSX#constraint} nodes on the grant's ACR node, which
+ * {@code AcpEngine} evaluates on every request. Either way each is judged against the resource as it is
+ * then: {@code format} against its media type, {@code type} against its type, {@code client} against
+ * the requesting client. A grant is a promise that "all constraints MUST be satisfied", so each must
+ * hold for the policy to apply. {@code purpose} is accepted and never
  * satisfied: the draft does not say how a request states its purpose, so no request can show it
  * meets one, and granting anyway would over-grant. An operand or operator outside the profile is
  * still refused (422), never quietly under-enforced.
