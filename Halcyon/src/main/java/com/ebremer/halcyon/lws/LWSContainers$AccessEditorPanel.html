@@ -7,8 +7,9 @@
             <table>
                 <thead>
                     <tr>
-                        <th>Agent</th><th>CID URL</th><th>Read</th><th>Write</th><th>Append</th>
-                        <th>Control</th><th>This</th><th>Contents</th><th></th>
+                        <th>Agent</th><th>CID URL</th><th>Read</th><th wicket:id="hWrite">Write</th>
+                        <th wicket:id="hAppend">Append</th><th wicket:id="hControl">Control</th><th>This</th>
+                        <th wicket:id="hMembers">Contents</th><th></th>
                     </tr>
                 </thead>
                 <tbody>
@@ -30,9 +31,7 @@
                 Rules inherited from an ancestor container are edited on that container.</div>
         </div>
         <div wicket:id="advanced">
-            <div class="lws-note">These rules use ACP features the simple editor cannot show
-                (deny, noneOf, client/issuer/VC matchers, validity windows). Edit the Turtle
-                directly — the storage validates it on save.</div>
+            <div class="lws-note" wicket:id="rawNote"></div>
             <textarea wicket:id="raw"></textarea>
         </div>
         <div class="lws-actions">
@@ -41,7 +40,7 @@
         </div>
     </form>
     <details>
-        <summary>Current document (Turtle)</summary>
+        <summary wicket:id="previewKind">Current document</summary>
         <pre wicket:id="preview"></pre>
     </details>
 </wicket:panel>

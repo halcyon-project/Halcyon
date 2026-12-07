@@ -134,10 +134,11 @@ public final class LwsClient implements Serializable {
     }
 
     /**
-     * A raw (non-JSON) representation with its validator — the shape of the ACP
-     * access control resource, which the storage serves only as Turtle.
+     * A representation verbatim, with its validator and the media type it came as — the shape of an
+     * access control resource, which is Turtle when the storage speaks ACP and the ODRL profile's JSON
+     * (or Turtle) when it speaks ODRL.
      */
-    public record Text(int status, String body, String etag, Map<String, String> links) {
+    public record Text(int status, String body, String etag, Map<String, String> links, String contentType) {
         public boolean ok() {
             return status >= 200 && status < 300;
         }
@@ -156,12 +157,13 @@ public final class LwsClient implements Serializable {
             return new Text(r.statusCode(),
                     r.body() == null ? "" : new String(r.body(), StandardCharsets.UTF_8),
                     r.headers().firstValue("ETag").orElse(null),
-                    parseLinks(r.headers().allValues("Link")));
+                    parseLinks(r.headers().allValues("Link")),
+                    r.headers().firstValue("Content-Type").orElse(null));
         } catch (IOException e) {
-            return new Text(0, "the storage could not be reached: " + e.getMessage(), null, Map.of());
+            return new Text(0, "the storage could not be reached: " + e.getMessage(), null, Map.of(), null);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return new Text(0, "interrupted", null, Map.of());
+            return new Text(0, "interrupted", null, Map.of(), null);
         }
     }
 
