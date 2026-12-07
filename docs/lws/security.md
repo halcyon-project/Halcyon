@@ -5,11 +5,12 @@ Every request is authenticated (or treated as the public agent) and then authori
 independent: authentication establishes *who* the agent is (a URI, usually a CID URL); authorization decides *what* modes
 that agent holds on a resource.
 
-## Authorization framework (lws10-core)
+## Authorization framework (lws10-oauth)
 
-lws10-core's baseline is an **OAuth 2.0 authorization server** that exchanges an *authentication
-credential* for an *access token* scoped to one storage. This instance runs one, embedded, when
-`:LWSAuthorizationServer` is on (the default). The whole flow is discoverable — a client needs no
+lws10-core's baseline, specified since 23 November 2026 by the LWS OAuth Profile (lws10-oauth), is an
+**OAuth 2.0 authorization server** that exchanges an *authentication credential* for an *access token*
+scoped to one storage. This instance runs one, embedded, when `:LWSAuthorizationServer` is on (the
+default). The whole flow is discoverable — a client needs no
 hardcoded URI:
 
 ```
@@ -25,11 +26,12 @@ GET  https://halcyon.example/.well-known/oauth-protected-resource/W3Clws/private
           "authorization_servers": ["https://halcyon.example"],
           "bearer_methods_supported": ["header"] }
 
-GET  https://halcyon.example/.well-known/lws-configuration     (RFC 8414; the path lws10-core fixes)
+GET  https://halcyon.example/.well-known/lws-configuration     (RFC 8414; the path lws10-oauth fixes)
      -> { "issuer": ..., "token_endpoint": .../lws-as/token, "jwks_uri": .../lws-as/jwks,
           "grant_types_supported": ["urn:ietf:params:oauth:grant-type:token-exchange"],
-          "subject_token_types_supported": ["urn:ietf:params:oauth:token-type:id_token"],
-          "subject_identifier_types_supported": ["https"] }
+          "subject_token_types_supported": ["urn:ietf:params:oauth:token-type:id_token",
+                                            "urn:ietf:params:oauth:token-type:jwt"],
+          "subject_identifier_types_supported": ["https", "did:key", "did:web"] }
 
 POST https://halcyon.example/lws-as/token                       (RFC 8693 token exchange)
      grant_type=urn:ietf:params:oauth:grant-type:token-exchange
@@ -46,7 +48,7 @@ client finds the authorization server: RFC 9728 protected resource metadata, ser
 [http-api.md](http-api.md#protected-resource-metadata)). It is anonymous — the `Authorization` header
 is never read, so a stale token cannot stand between a client and the document that says where to get
 a new one — and it consults no store, so it says the same thing of an existing, an absent and a private
-resource: no existence oracle. lws10-core asks the *client* to validate what it discovers (the metadata
+resource: no existence oracle. lws10-oauth asks the *client* to validate what it discovers (the metadata
 URL on the requested URL's scheme and authority, `resource` identical to the requested URL, the
 storage's `StorageRoot` on the same scheme and authority); this server meets all three by construction,
 since all three are derived from the same `:ProxyHostName`. No client in this repository performs
@@ -63,12 +65,12 @@ little, and worth nothing anywhere else.
 **Issuing** (`com.ebremer.lws.oauth`). `resource` is REQUIRED and must name a storage of this instance;
 an unknown one is `invalid_target`, which is what stops the endpoint minting tokens for somebody else's
 storage. Delegation (`actor_token`) is refused rather than ignored. The credential is validated in full
-by an authentication suite before anything is issued, and the token carries every claim lws10-core makes
+by an authentication suite before anything is issued, and the token carries every claim lws10-oauth makes
 REQUIRED: `iss`, `sub` (a URI), `client_id` (a URI, from the credential's `azp`), `aud`, `exp`, `iat`,
 `jti`. It is signed `ES256` with a persisted P-256 key whose `kid` is its RFC 7638 thumbprint, published
 at the `jwks_uri` — public half only, so the storage holds a verification key and cannot mint tokens.
 
-**Validating** (`auth/AccessTokenValidator`), in lws10-core's own order: signature, issuer, an `aud`
+**Validating** (`auth/AccessTokenValidator`), in lws10-oauth's own order: signature, issuer, an `aud`
 that **includes** the storage that contains the target resource (its base URI, or the storage URI with
 its trailing slash — the spelling of the 401's `Link`; other values beside it are allowed since the
 drafts of 19 October 2026, which replaced "exactly one value"), then temporal validity with a small
@@ -77,7 +79,7 @@ as it asked. A token whose `aud` names another storage is `401` — the confinem
 property is what most of this is for. A token claiming an HMAC or `none` algorithm is refused outright
 rather than handed to a parser along with a public key.
 
-**Clients are public.** lws10-core identifies a client by the URI in its credential, not by a
+**Clients are public.** lws10-oauth identifies a client by the URI in its credential, not by a
 registration, so the token endpoint asks for no client authentication and the metadata advertises
 `none`. What confines a token is the credential presented and the `resource` it was scoped to.
 
@@ -116,7 +118,7 @@ that require a mode the public agent lacks then fail.
 A malformed or invalid token is `401` with a `WWW-Authenticate: Bearer resource_metadata="<metadata
 URL>"` challenge, followed by the legacy `as_uri="<issuer>", realm="<storage>"` while
 `:LWSLegacyChallenge` is on (an `error=` code is added only when credentials were actually presented, per
-RFC 6750). The `401` also carries the `lws#storage` `Link`, which lws10-core makes a MUST: it is the
+RFC 6750). The `401` also carries the `lws#storage` `Link`, which lws10-oauth makes a MUST: it is the
 storage a client names as the token request's `resource`.
 
 ### The agent identifier
@@ -149,7 +151,10 @@ takes the path above, unchanged; otherwise, if its `sub` is an absolute URL, the
 2. **dereference `sub`** to its controlled identifier document (CID);
 3. the CID MUST name the token's `iss` as an `lws:OpenIdProvider` service for `sub`;
 4. **OIDC discovery** on `iss`, confirm it self-identifies, fetch its JWKS;
-5. verify the signature (key pinned to the token's `alg`), the `iss` claim, and `exp`.
+5. verify the signature (key pinned to the token's `alg`), the `iss` claim, and `exp`;
+6. `aud` MUST include the client identifier, `azp` (lws10-authn-openid of 3 December 2026,
+   w3c/lws-protocol#315). A credential that names no client (no `azp`, no `client_id`) is verified
+   with none: it matches no `acp:client` matcher or client constraint, and is never exchanged.
 
 The authenticated agent's CID URL is the `sub` itself and its issuer is the *dynamically discovered* OP —
 both matchable in ACP, so a policy can name a CID URL from any provider, or gate on `acp:issuer`:
@@ -175,7 +180,8 @@ accordingly (see also `PLAN.md`):
   internal address (e.g. the OP hosts its own CIDs behind the same reverse proxy). Fetches use normal
   CA-validated TLS (unlike the same-box Keycloak JWKS fetch) and never follow redirects. Residual,
   undefended: DNS rebinding and redirect-to-internal.
-- **Audience.** An LWS ID Token's `aud` is the OIDC *client*, not this storage, so the
+- **Audience.** An LWS ID Token's `aud` is the OIDC *client*, not this storage. It MUST include that
+  client (step 6), so a token issued to one client cannot be presented as another's; but the
   audience-covers-this-storage rule does **not** apply on this path — a bare bearer LWS credential
   presented *directly* is replayable to any storage that trusts the agent's OP. That is the weakness the
   authorization framework above exists to remove: exchanged for an access token, the same identity
@@ -191,9 +197,12 @@ The credential path above verifies a token a client *already holds*. For a perso
 token, the same trust model drives an **interactive login**: they type a CID URL, and the storage
 discovers *their* OP from that CID document and runs a standard OpenID Connect Authorization-Code + PKCE
 login against it (`/cid-login` → the OP → `/cid-callback`). On return the ID Token is validated as
-above (signature via the OP's JWKS, `iss`, `nonce`, `exp`) and — crucially — must **assert the typed
-CID URL**, as its `sub` or a Solid-OIDC `webid` claim; otherwise the login is refused. The seated session
-identity is that CID URL, matchable in ACP exactly like a presented LWS credential.
+above (signature via the OP's JWKS, `iss`, `nonce`, `exp`), must have been issued to this client (its
+`aud` contains the `client_id` the code was exchanged as, and an `azp`, if any, is that client: OpenID
+Connect Core §3.1.3.7, and what lws10-authn-openid requires of the credential it becomes) and —
+crucially — must **assert the typed CID URL**, as its `sub` or a Solid-OIDC `webid` claim; otherwise the
+login is refused. The seated session identity is that CID URL, matchable in ACP exactly like a presented
+LWS credential.
 
 Authorization Code is OAuth's, not LWS's, so it needs a `client_id` at the OP. Two ways to get one,
 configured in the same `lws-oidc.json`:
@@ -342,7 +351,10 @@ Representations are agent-uploaded bytes served from the storage's own origin, s
 
 ## Access requests & grants (DataSharingService)
 
-Two service endpoints let agents negotiate access without editing ACRs by hand:
+These are specified by the LWS Access Requests and Grants (lws10-access) and its ODRL access profile
+(lws10-odrl-profile), which were core's Access Requests and Grants section until the drafts of
+3 December 2026 moved it, unchanged, into those two documents (w3c/lws-protocol#310). Two service
+endpoints let agents negotiate access without editing ACRs by hand:
 
 - `POST /.access/requests` — an agent asks for access (an ODRL request). Anyone authenticated may ask.
 - `POST /.access/grants` — a **controller** grants access. Creating a grant is load-bearing: it
@@ -374,9 +386,9 @@ The ODRL action maps to an ACP mode: `read → Read`, `create → Append`, `modi
 
 Only a `Control`-holder on the target may create a grant for it.
 
-On grant creation, each non-public assignee is sent, at the grant's `inbox` (lws10-core 11.2.3, a URI on
+On grant creation, each non-public assignee is sent, at the grant's `inbox` (lws10-access §5.3, a URI on
 the grant itself; an `inbox` on the policy, read before, is still honoured when the grant has none), a **signed
-AS2 `Announce`** telling it access was granted — the lws-access-requests SHOULD. Delivery is off-thread
+AS2 `Announce`** telling it access was granted — lws10-access §8.1's SHOULD. Delivery is off-thread
 and best-effort (the same RFC 9421 signature a webhook carries), so a missing or unreachable inbox never
 fails the already-committed grant.
 

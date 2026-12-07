@@ -52,7 +52,7 @@ has a credential. See [security.md](security.md).
 
 | Path | Methods | Purpose |
 |---|---|---|
-| `/.well-known/lws-configuration` | `GET HEAD OPTIONS` | RFC 8414 authorization server metadata; the path lws10-core fixes |
+| `/.well-known/lws-configuration` | `GET HEAD OPTIONS` | RFC 8414 authorization server metadata; the path lws10-oauth fixes |
 | `/lws-as/token` | `POST OPTIONS` | RFC 8693 token exchange: a credential in, an access token out |
 | `/lws-as/jwks` | `GET HEAD OPTIONS` | The `jwks_uri`: the access-token verification key |
 
@@ -288,7 +288,7 @@ Two URIs answer with it, from one responder:
   clients.
 
 Every GET/HEAD response carries `Link: <{root}>; rel="https://www.w3.org/ns/lws#storage"`, and so does
-the 401 challenge, where lws10-core makes it a MUST — that link names the storage a client asks the
+the 401 challenge, where lws10-oauth makes it a MUST — that link names the storage a client asks the
 authorization server for a token to, and with the challenge's `resource_metadata` it is the whole of
 discovery: nothing needs a hardcoded path. (The older `lws#storageDescription` relation is no longer a
 term of the vocabulary and is not emitted.)
@@ -359,10 +359,10 @@ GET {site}/.well-known/oauth-protected-resource/W3Clws/3f2a…
 ```
 
 - **`resource`** is the URL the client requested, character for character (still percent-encoded, the
-  query kept): RFC 9728 §3.3 has a client discard metadata whose `resource` differs, and lws10-core's
+  query kept): RFC 9728 §3.3 has a client discard metadata whose `resource` differs, and lws10-oauth's
   discovery validation repeats it. The resource is the requested one, not the storage; the storage, which
   the client names as the token request's `resource`, is the 401's `Link`.
-- **`authorization_servers`** — REQUIRED by lws10-core, with at least one issuer — is the issuer whose
+- **`authorization_servers`** — REQUIRED by lws10-oauth, with at least one issuer — is the issuer whose
   tokens the storage accepts: this instance's embedded authorization server, or, with
   `:LWSAuthorizationServer false`, the issuer discovered from Keycloak.
 - The document is the same for every path inside the storage — an existing resource, an absent one, a
@@ -455,7 +455,7 @@ All error bodies are `application/problem+json` (RFC 9457) with `Cache-Control: 
 
 | Header | Effect |
 |---|---|
-| `Authorization: Bearer <jwt>` | An RFC 9068 access token from this instance's authorization server (`typ: at+jwt`), validated as lws10-core requires: signature, issuer, an `aud` that **includes** this storage (its base URI or the storage URI with its trailing slash; other values beside it are allowed — until the drafts of 19 October 2026 it had to be exactly one), and temporal validity. While `:LWSAcceptAuthenticationCredentials` is on, an authentication credential presented directly is also accepted. Absent → the public agent. Malformed/invalid → `401`. |
+| `Authorization: Bearer <jwt>` | An RFC 9068 access token from this instance's authorization server (`typ: at+jwt`), validated as lws10-oauth requires: signature, issuer, an `aud` that **includes** this storage (its base URI or the storage URI with its trailing slash; other values beside it are allowed — until the drafts of 19 October 2026 it had to be exactly one), and temporal validity. While `:LWSAcceptAuthenticationCredentials` is on, an authentication credential presented directly is also accepted. Absent → the public agent. Malformed/invalid → `401`. |
 | `Accept` | Content negotiation (containers, linkset, ACR, search, JSON docs), with q-values; a `profile` parameter naming `https://www.w3.org/ns/lws/v1` asks a container for the LWS profile. |
 | `If-Match` | On a write: mismatch → `412`, by strong comparison; `*` means "must exist" (so on a `PUT` that would create → `412`). Optional everywhere but an ACR write, where a write with no precondition → `428`. |
 | `If-None-Match` | On a read: `304` on match (weak comparison); `*` supported; takes precedence over `If-Modified-Since`. On a write, evaluated only when `If-Match` is absent: a match → `412`, so `If-None-Match: *` is "create, but never overwrite". |
