@@ -1115,6 +1115,78 @@ class LwsTestSuiteConformanceTest {
                 null).header("ETag").orElseThrow(), "the owner's listing did not");
     }
 
+    // --- The resource's own ODRL policy (this storage's access control) ------
+
+    /**
+     * {@code {resource}.acr} under the default access control: the resource's ODRL policy, read and
+     * written as the profile's JSON or as Turtle, conditionally, under control; and refused — never
+     * partly applied — when it names something the storage could not enforce or a resource it does not
+     * govern.
+     */
+    @Test
+    void aResourcesOdrlPolicyIsReadAndWrittenAsJsonOrTurtle() throws Exception {
+        givenDataResource("/alice/odrl.txt", "policy-governed", false);
+        String uri = SITE + "/alice/odrl.txt";
+        assertEquals(401, send("GET", "/alice/odrl.txt", null, Map.of(), null).status());
+
+        Res json = send("GET", "/alice/odrl.txt.acr", owner(), Map.of("Accept", "application/ld+json"), null);
+        assertEquals(200, json.status(), json.text());
+        assertTrue(json.header("Content-Type").orElseThrow().startsWith("application/ld+json"));
+        assertEquals(uri + ".acr", json.json().getString("id"));
+        assertEquals("https://www.w3.org/TR/lws10-odrl-profile/", json.json().getString("profile"));
+
+        Res ttl = send("GET", "/alice/odrl.txt.acr", owner(), Map.of("Accept", "text/turtle"), null);
+        assertEquals(200, ttl.status(), ttl.text());
+        assertTrue(ttl.header("Content-Type").orElseThrow().startsWith("text/turtle"));
+        assertEquals(406, send("GET", "/alice/odrl.txt.acr", owner(), Map.of("Accept", "text/html"), null).status());
+
+        // Public read, written in Turtle.
+        String publicRead = """
+                @prefix odrl: <http://www.w3.org/ns/odrl/2/> .
+                <> a odrl:Set ;
+                   odrl:permission [ odrl:action odrl:read ;
+                                     odrl:assignee <http://xmlns.com/foaf/0.1/Agent> ;
+                                     odrl:target <%s> ] .
+                """.formatted(uri);
+        String etag = ttl.header("ETag").orElseThrow();
+        assertEquals(428, send("PUT", "/alice/odrl.txt.acr", owner(), Map.of("Content-Type", "text/turtle"),
+                publicRead.getBytes(StandardCharsets.UTF_8)).status(), "a policy is replaced conditionally");
+        Res put = send("PUT", "/alice/odrl.txt.acr", owner(), Map.of("Content-Type", "text/turtle",
+                "If-Match", etag), publicRead.getBytes(StandardCharsets.UTF_8));
+        assertEquals(204, put.status(), put.text());
+        assertEquals(200, send("GET", "/alice/odrl.txt", null, Map.of(), null).status(), "now public");
+        etag = put.header("ETag").orElseThrow();
+
+        // Refused, and nothing changes: a key the profile does not have, a target the policy does not
+        // govern, a media type the policy is not written in.
+        Map<String, String> asJson = Map.of("Content-Type", "application/ld+json", "If-Match", etag);
+        assertEquals(422, send("PUT", "/alice/odrl.txt.acr", owner(), asJson, ("{\"prohibitions\": [{\"action\":"
+                + " [\"read\"], \"assignee\": \"http://xmlns.com/foaf/0.1/Agent\", \"target\": \"" + uri + "\"}]}")
+                .getBytes(StandardCharsets.UTF_8)).status());
+        assertEquals(422, send("PUT", "/alice/odrl.txt.acr", owner(), asJson, ("{\"permission\": [{\"action\":"
+                + " [\"read\"], \"assignee\": \"http://xmlns.com/foaf/0.1/Agent\", \"target\": \"" + SITE
+                + "/alice/\"}]}").getBytes(StandardCharsets.UTF_8)).status());
+        assertEquals(415, send("PUT", "/alice/odrl.txt.acr", owner(), Map.of("Content-Type", "text/plain",
+                "If-Match", etag), "x".getBytes(StandardCharsets.UTF_8)).status());
+        assertEquals(200, send("GET", "/alice/odrl.txt", null, Map.of(), null).status(), "still public");
+
+        // A prohibition in the resource's policy overrides the owner's permission from the root.
+        Res prohibit = send("PUT", "/alice/odrl.txt.acr", owner(), asJson, ("{\"prohibition\": [{\"action\":"
+                + " [\"modify\"], \"assignee\": \"" + ALICE + "\", \"target\": \"" + uri + "\"}]}")
+                .getBytes(StandardCharsets.UTF_8));
+        assertEquals(204, prohibit.status(), prohibit.text());
+        assertEquals(403, send("PUT", "/alice/odrl.txt", owner(), Map.of("Content-Type", "text/plain"),
+                "changed".getBytes(StandardCharsets.UTF_8)).status(), "the owner may not modify it now");
+        assertEquals(401, send("GET", "/alice/odrl.txt", null, Map.of(), null).status(), "and it is private again");
+
+        // No rules: the resource's own policy is gone, and only the root's applies.
+        Res cleared = send("PUT", "/alice/odrl.txt.acr", owner(), Map.of("Content-Type", "application/ld+json",
+                "If-Match", prohibit.header("ETag").orElseThrow()), "{\"permission\": []}".getBytes(StandardCharsets.UTF_8));
+        assertEquals(204, cleared.status(), cleared.text());
+        assertEquals(204, send("PUT", "/alice/odrl.txt", owner(), Map.of("Content-Type", "text/plain"),
+                "changed".getBytes(StandardCharsets.UTF_8)).status());
+    }
+
     // --- The notification service's own challenge (Touchstone D-0113) -------
 
     /**

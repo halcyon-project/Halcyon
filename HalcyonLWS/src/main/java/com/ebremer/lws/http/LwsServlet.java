@@ -188,6 +188,8 @@ public class LwsServlet extends HttpServlet {
     private transient BearerTokenValidator auth;
     private transient Notifications notify;
     private transient com.ebremer.lws.sharing.AccessSharing sharing;
+    /** The policy language this storage's access control speaks, read once from the settings at init. */
+    private transient AccessControl language;
     /** Moves resources between containers when a linkset PATCH changes their {@code up} link. */
     private transient MoveHandler moves;
 
@@ -231,11 +233,12 @@ public class LwsServlet extends HttpServlet {
         com.ebremer.lws.oauth.LwsAuthorizationServer.init(store);
 
         this.auth = new BearerTokenValidator(cfg);
-        this.notify = new Notifications(store, cfg);
-        this.sharing = new com.ebremer.lws.sharing.AccessSharing(store, cfg, notify);
+        this.language = AccessControl.configured();
+        this.notify = new Notifications(store, cfg, language);
+        this.sharing = new com.ebremer.lws.sharing.AccessSharing(store, cfg, notify, language);
         this.moves = new MoveHandler(store, cfg, content, notify, LwsSettings.get().moveAppliesTo(cfg));
         store.initStorage(cfg);
-        AccessControl.configured().seed(store, cfg);
+        language.seed(store, cfg);
         notify.backfillSeqs();
 
         // Re-derive metadata for anything scanned by an older reader (grandfathering the
@@ -351,7 +354,7 @@ public class LwsServlet extends HttpServlet {
 
     /** A fresh engine in the configured policy language: one per request, and per re-check. */
     private AccessEngine engine() {
-        return AccessControl.configured().engine(store);
+        return language.engine(store);
     }
 
     @Override
@@ -1605,7 +1608,7 @@ public class LwsServlet extends HttpServlet {
      */
     private void getAcr(Req rq, Target t, HttpServletRequest req, HttpServletResponse resp,
             boolean body) throws IOException {
-        if (AccessControl.configured() == AccessControl.ODRL) {
+        if (language == AccessControl.ODRL) {
             getOdrlPolicy(rq, t, req, resp, body);
             return;
         }
@@ -1663,7 +1666,7 @@ public class LwsServlet extends HttpServlet {
      */
     private void putAcr(Req rq, Target t, HttpServletRequest req, HttpServletResponse resp)
             throws IOException {
-        if (AccessControl.configured() == AccessControl.ODRL) {
+        if (language == AccessControl.ODRL) {
             putOdrlPolicy(rq, t, req, resp);
             return;
         }
