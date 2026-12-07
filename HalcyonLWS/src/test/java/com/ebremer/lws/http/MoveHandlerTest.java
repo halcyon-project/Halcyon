@@ -84,7 +84,7 @@ class MoveHandlerTest {
         ctor.setAccessible(true);
         store = ctor.newInstance(dir.resolve("tdb2").toString());
         cfg = new LwsStorageConfig("/W3Clws", dir.resolve("content"), NamingPolicyType.UUID, SITE);
-        notify = new Notifications(store, cfg);
+        notify = new Notifications(store, cfg, com.ebremer.lws.authz.AccessControl.ACP);
 
         // root ─┬─ src ─┬─ file
         //       │       └─ sub ─┬─ inner

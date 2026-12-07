@@ -354,25 +354,25 @@ class MoveServletTest {
         String home = container("/flat", root("/flat"));
         String destination = container("/flat", root("/flat"));
         String moved = data("/flat", home, "bob may delete this, not put it there");
-        // Bob may read, modify and delete the resource -- Write on it, Append on the container it
-        // is in -- and read the destination.
-        givenAcr(moved, BOB, "acl:Read, acl:Write");
-        givenAcr(home, BOB, "acl:Read, acl:Append");
-        givenAcr(destination, BOB, "acl:Read");
+        // Bob may read, modify and delete the resource, and read the destination. (ODRL's delete is
+        // the resource's own; ACP's would also want Append on the container it is in.)
+        givenPolicy(moved, BOB, "read", "modify", "delete");
+        givenPolicy(home, BOB, "read");
+        givenPolicy(destination, BOB, "read");
         String linkset = linksetOf(moved);
 
         Res refused = moveAs(linkset, destination, etagOf(linkset, "/flat"), token("/flat", BOB));
         assertEquals(403, refused.status(), refused.text());
         assertEquals(List.of(), items(destination));
 
-        // Given create in the destination, but not delete from where it is, still no.
-        givenAcr(destination, BOB, "acl:Read, acl:Append");
-        givenAcr(home, BOB, "acl:Read");
+        // Given create in the destination, but not delete of the resource, still no.
+        givenPolicy(destination, BOB, "read", "create");
+        givenPolicy(moved, BOB, "read", "modify");
         assertEquals(403, moveAs(linkset, destination, etagOf(linkset, "/flat"),
                 token("/flat", BOB)).status());
 
         // Both, and it moves.
-        givenAcr(home, BOB, "acl:Read, acl:Append");
+        givenPolicy(moved, BOB, "read", "modify", "delete");
         Res moves = moveAs(linkset, destination, etagOf(linkset, "/flat"), token("/flat", BOB));
         assertEquals(204, moves.status(), moves.text());
         assertEquals(List.of(moved), items(destination));
@@ -472,7 +472,7 @@ class MoveServletTest {
         String moved = container("/tree", source);
         String inner = data("/tree", moved, "carried along");
         String innerName = inner.substring(moved.length());
-        givenAcr(inner, BOB, "acl:Read");
+        givenPolicy(inner, BOB, "read");
 
         Res r = moveTo(linksetOf(moved), destination, etagOf(linksetOf(moved), "/tree"), "/tree");
         assertEquals(200, r.status(), r.text());
@@ -642,22 +642,19 @@ class MoveServletTest {
         return r.location();
     }
 
-    /** Give {@code agent} {@code modes} on {@code uri} itself, beside the owner's inherited control. */
-    private static void givenAcr(String uri, String agent, String modes) throws Exception {
+    /**
+     * Give {@code agent} the ODRL {@code actions} on {@code uri} itself, beside the owner's control
+     * from the root: the resource's own policy, replaced.
+     */
+    private static void givenPolicy(String uri, String agent, String... actions) throws Exception {
         String acr = uri + LwsStorageConfig.ACR_SUFFIX;
-        String ttl = """
-                @prefix acp: <http://www.w3.org/ns/solid/acp#> .
-                @prefix acl: <http://www.w3.org/ns/auth/acl#> .
-                <%1$s> acp:resource <%2$s> ; acp:accessControl <%1$s#ac> .
-                <%1$s#ac> a acp:AccessControl ; acp:apply <%1$s#policy> .
-                <%1$s#policy> a acp:Policy ; acp:allOf <%1$s#who> ; acp:allow %3$s .
-                <%1$s#who> a acp:Matcher ; acp:agent <%4$s> .
-                """.formatted(acr, uri, modes, agent);
+        String doc = "{\"permission\": [{\"action\": [\"" + String.join("\", \"", actions) + "\"],"
+                + " \"assignee\": \"" + agent + "\", \"target\": \"" + uri + "\"}]}";
         String storage = storageOf(uri);
-        String etag = send("GET", acr, owner(storage), Map.of("Accept", "text/turtle"), null)
+        String etag = send("GET", acr, owner(storage), Map.of("Accept", "application/ld+json"), null)
                 .header("ETag").orElseThrow();
-        Res r = send("PUT", acr, owner(storage), Map.of("Content-Type", "text/turtle",
-                "If-Match", etag), ttl.getBytes(StandardCharsets.UTF_8));
+        Res r = send("PUT", acr, owner(storage), Map.of("Content-Type", "application/ld+json",
+                "If-Match", etag), doc.getBytes(StandardCharsets.UTF_8));
         assertEquals(204, r.status(), r.text());
     }
 

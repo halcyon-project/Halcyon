@@ -1,6 +1,5 @@
 package com.ebremer.lws.http;
 
-import com.ebremer.lws.acp.AcrStore;
 import com.ebremer.lws.authz.NewResource;
 import com.ebremer.lws.authz.Operation;
 import com.ebremer.lws.authz.ResourceAttributes;
@@ -319,7 +318,7 @@ public final class MoveHandler {
         String now = r.uri();
         if (renaming != null) {
             reg.rename(renaming.renamed(), renaming.keys());
-            AcrStore.rename(store, renaming.renamed());
+            com.ebremer.lws.authz.AccessControl.rename(store, renaming.renamed());
             notify.renameTopics(renaming.renamed());
             MoveRecords.record(store.system(), renaming.renamed());
             now = renaming.uri();

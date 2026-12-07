@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
-import com.ebremer.lws.acp.AcrStore;
 import com.ebremer.lws.config.LwsSettings;
 import com.ebremer.lws.config.LwsStorageConfig;
 import com.ebremer.lws.http.LwsServlet;
@@ -1174,29 +1173,28 @@ class LwsTestSuiteConformanceTest {
         assertEquals(401, anonymous.status(), anonymous.text());
         assertConformingChallenge(anonymous, "/alice/tnf/notes/", null);
 
-        // The public given Read on the root, beside the owner's policy, and only for this.
-        String rootAcr = AcrStore.acrUri(STORAGE);
-        Res acr = send("GET", "/alice/.acr", owner(), Map.of("Accept", "text/turtle"), null);
+        // The public given Read on the root, beside the owner's policy, and only for this: one more
+        // permission in the root's ODRL policy, on the root alone.
+        Res acr = send("GET", "/alice/.acr", owner(), Map.of("Accept", "application/ld+json"), null);
         assertEquals(200, acr.status(), acr.text());
-        String withPublic = acr.text() + """
-
-                @prefix acp: <http://www.w3.org/ns/solid/acp#> .
-                @prefix acl: <http://www.w3.org/ns/auth/acl#> .
-                <%1$s> acp:accessControl <%1$s#tnf-public> .
-                <%1$s#tnf-public> a acp:AccessControl ; acp:apply <%1$s#tnf-read> .
-                <%1$s#tnf-read> a acp:Policy ; acp:allOf <%1$s#tnf-anyone> ; acp:allow acl:Read .
-                <%1$s#tnf-anyone> a acp:Matcher ; acp:agent acp:PublicAgent .
-                """.formatted(rootAcr);
-        Res opened = send("PUT", "/alice/.acr", owner(), Map.of("Content-Type", "text/turtle",
-                "If-Match", acr.header("ETag").orElseThrow()), withPublic.getBytes(StandardCharsets.UTF_8));
+        JsonObject policy = acr.json();
+        JsonObject withPublic = Json.createObjectBuilder(policy)
+                .add("permission", Json.createArrayBuilder(policy.getJsonArray("permission"))
+                        .add(Json.createObjectBuilder()
+                                .add("action", Json.createArrayBuilder().add("read"))
+                                .add("assignee", "http://xmlns.com/foaf/0.1/Agent")
+                                .add("target", STORAGE)))
+                .build();
+        Res opened = send("PUT", "/alice/.acr", owner(), Map.of("Content-Type", "application/ld+json",
+                "If-Match", acr.header("ETag").orElseThrow()), withPublic.toString().getBytes(StandardCharsets.UTF_8));
         assertEquals(204, opened.status(), opened.text());
         try {
             assertEquals(404, send("POST", "/alice/tnf/notes/", null, text, test).status(),
                     "the public has standing here, so it is told the container is not there");
         } finally {
-            String etag = send("GET", "/alice/.acr", owner(), Map.of("Accept", "text/turtle"), null)
+            String etag = send("GET", "/alice/.acr", owner(), Map.of("Accept", "application/ld+json"), null)
                     .header("ETag").orElseThrow();
-            Res restored = send("PUT", "/alice/.acr", owner(), Map.of("Content-Type", "text/turtle",
+            Res restored = send("PUT", "/alice/.acr", owner(), Map.of("Content-Type", "application/ld+json",
                     "If-Match", etag), acr.body());
             assertEquals(204, restored.status(), restored.text());
         }
@@ -1547,32 +1545,25 @@ class LwsTestSuiteConformanceTest {
         assertTrue(s == 204 || s == 404, "prerequisite: " + path + " absent, got " + s);
     }
 
-    /** Replace the resource's ACR: a public-read policy, or none (inheriting the owner's). */
+    /**
+     * Replace the resource's own ODRL policy (the storage's default access control): public read of
+     * the resource alone, or no policy of its own (so only the owner's, from the root, applies).
+     */
     private static void givenAccess(String path, boolean publicRead) throws Exception {
         String uri = SITE + path;
-        String acr = AcrStore.acrUri(uri);
-        String ttl = """
-                @prefix acp: <http://www.w3.org/ns/solid/acp#> .
-                @prefix acl: <http://www.w3.org/ns/auth/acl#> .
-                <%1$s> acp:resource <%2$s> .
-                """.formatted(acr, uri);
-        if (publicRead) {
-            ttl += """
-                    <%1$s> acp:accessControl <%1$s#public> .
-                    <%1$s#public> a acp:AccessControl ; acp:apply <%1$s#read> .
-                    <%1$s#read> a acp:Policy ; acp:allOf <%1$s#anyone> ; acp:allow acl:Read .
-                    <%1$s#anyone> a acp:Matcher ; acp:agent acp:PublicAgent .
-                    """.formatted(acr);
-        }
+        String doc = publicRead
+                ? "{\"permission\": [{\"action\": [\"read\"], \"assignee\": \"http://xmlns.com/foaf/0.1/Agent\","
+                        + " \"target\": \"" + uri + "\"}]}"
+                : "{\"permission\": []}";
         String acrPath = path + ".acr";
-        String etag = send("GET", acrPath, owner(), Map.of("Accept", "text/turtle"), null)
+        String etag = send("GET", acrPath, owner(), Map.of("Accept", "application/ld+json"), null)
                 .header("ETag").orElse(null);
         Map<String, String> h = new LinkedHashMap<>();
-        h.put("Content-Type", "text/turtle");
+        h.put("Content-Type", "application/ld+json");
         if (etag != null) {
             h.put("If-Match", etag);
         }
-        Res r = send("PUT", acrPath, owner(), h, ttl.getBytes(StandardCharsets.UTF_8));
+        Res r = send("PUT", acrPath, owner(), h, doc.getBytes(StandardCharsets.UTF_8));
         assertEquals(204, r.status(), "prerequisite: access on " + path + ": " + r.text());
     }
 

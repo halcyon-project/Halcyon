@@ -88,7 +88,7 @@ class MirrorMoveTest {
         store = ctor.newInstance(dir.resolve("tdb2").toString());
         cfg = new LwsStorageConfig("/W3ClwsSlash", disk, NamingPolicyType.SLUG, SITE);
         mirror = new MirrorContentStore(disk);
-        notify = new Notifications(store, cfg);
+        notify = new Notifications(store, cfg, com.ebremer.lws.authz.AccessControl.ACP);
         moves = new MoveHandler(store, cfg, mirror, notify, EnumSet.allOf(ResourceType.class));
 
         // root ─┬─ src/ ─┬─ a.txt

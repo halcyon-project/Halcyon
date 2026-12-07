@@ -1,6 +1,5 @@
 package com.ebremer.lws.http;
 
-import com.ebremer.lws.acp.AcpBootstrap;
 import com.ebremer.lws.acp.AcrStore;
 import com.ebremer.lws.authz.AccessControl;
 import com.ebremer.lws.authz.AccessEngine;
@@ -18,6 +17,10 @@ import com.ebremer.lws.config.LwsStorageConfig;
 import com.ebremer.lws.json.LinksetJson;
 import com.ebremer.lws.json.LwsJson;
 import com.ebremer.lws.json.LwsRdf;
+import com.ebremer.lws.odrl.Odrl;
+import com.ebremer.lws.odrl.OdrlJson;
+import com.ebremer.lws.odrl.OdrlPolicyStore;
+import com.ebremer.lws.odrl.OdrlRdf;
 import com.ebremer.lws.notify.Notifications;
 import com.ebremer.lws.scan.LwsMetadataScanner;
 import com.ebremer.lws.scan.MediaTypeFormats;
@@ -232,7 +235,7 @@ public class LwsServlet extends HttpServlet {
         this.sharing = new com.ebremer.lws.sharing.AccessSharing(store, cfg, notify);
         this.moves = new MoveHandler(store, cfg, content, notify, LwsSettings.get().moveAppliesTo(cfg));
         store.initStorage(cfg);
-        AcpBootstrap.seed(store, cfg);
+        AccessControl.configured().seed(store, cfg);
         notify.backfillSeqs();
 
         // Re-derive metadata for anything scanned by an older reader (grandfathering the
@@ -1595,8 +1598,17 @@ public class LwsServlet extends HttpServlet {
 
     // --- Access control resource -------------------------------------------
 
+    /**
+     * A resource's access control resource, {@code {resource}.acr}: its own policy, in the policy
+     * language the storage is configured with — an ODRL policy ({@link #getOdrlPolicy}) or an ACP
+     * access control resource. Control over the resource is what reads and replaces it, in either.
+     */
     private void getAcr(Req rq, Target t, HttpServletRequest req, HttpServletResponse resp,
             boolean body) throws IOException {
+        if (AccessControl.configured() == AccessControl.ODRL) {
+            getOdrlPolicy(rq, t, req, resp, body);
+            return;
+        }
         record View(Model acr, String etag) {
         }
         View v = store.read(() -> {
@@ -1651,6 +1663,10 @@ public class LwsServlet extends HttpServlet {
      */
     private void putAcr(Req rq, Target t, HttpServletRequest req, HttpServletResponse resp)
             throws IOException {
+        if (AccessControl.configured() == AccessControl.ODRL) {
+            putOdrlPolicy(rq, t, req, resp);
+            return;
+        }
         byte[] raw = readBounded(req.getInputStream(), MAX_ACR_BYTES);
         Model submitted = ModelFactory.createDefaultModel();
         try {
@@ -1678,6 +1694,141 @@ public class LwsServlet extends HttpServlet {
 
         resp.setStatus(HttpServletResponse.SC_NO_CONTENT);
         resp.setHeader("ETag", etag);
+    }
+
+    /**
+     * A resource's ODRL policy: the profile's JSON ({@code application/ld+json}), or Turtle when that
+     * is what is asked for. A resource with no policy of its own is shown one with no rules — what its
+     * containers' asset collections grant still applies to it, and is read at theirs.
+     */
+    private void getOdrlPolicy(Req rq, Target t, HttpServletRequest req, HttpServletResponse resp,
+            boolean body) throws IOException {
+        record View(Odrl.Policy policy, String etag) {
+        }
+        View v = store.read(() -> {
+            // Control is demanded, but only of an agent already entitled to know the resource exists.
+            demandOn(rq, known(rq, t.uri()), Operation.CONTROL);
+            Odrl.Policy p = OdrlPolicyStore.read(store, t.uri());
+            return new View(p == null ? OdrlPolicyStore.empty(t.uri()) : p, OdrlPolicyStore.etag(store, t.uri()));
+        });
+
+        String accept = req.getHeader("Accept");
+        boolean turtle = policyAsTurtle(accept);
+        if (!turtle && !MediaTypes.admits(accept, MediaTypes.LD_JSON) && !MediaTypes.admits(accept, MediaTypes.JSON)) {
+            throw Problem.notAcceptable("a resource's ODRL policy is available as " + MediaTypes.LD_JSON
+                    + " or " + MediaTypes.TURTLE);
+        }
+
+        agentSpecific(resp);
+        resp.addHeader("Vary", "Accept");
+        resp.setHeader("ETag", v.etag());
+        resp.setHeader("Allow", "OPTIONS, HEAD, GET, PUT");
+        resp.addHeader("Link", LinkHeader.link(t.uri(), "describes"));
+
+        // After authorization, never before: an agent whose control was revoked must be refused.
+        if (Preconditions.isNotModified(req, v.etag(), null)) {
+            resp.setStatus(HttpServletResponse.SC_NOT_MODIFIED);
+            return;
+        }
+
+        byte[] bytes;
+        if (turtle) {
+            Model m = ModelFactory.createDefaultModel();
+            m.setNsPrefix("odrl", com.ebremer.lws.vocab.ODRL.NS);
+            m.setNsPrefix("lws", LWS.NS);
+            m.setNsPrefix("acp", com.ebremer.lws.vocab.ACP.NS);
+            m.setNsPrefix("dct", "http://purl.org/dc/terms/");
+            m.setNsPrefix("xsd", "http://www.w3.org/2001/XMLSchema#");
+            OdrlRdf.write(m, v.policy());
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            RDFDataMgr.write(bos, m, RDFFormat.TURTLE_PRETTY);
+            bytes = bos.toByteArray();
+        } else {
+            bytes = OdrlJson.write(v.policy()).toString().getBytes(StandardCharsets.UTF_8);
+        }
+        resp.setStatus(HttpServletResponse.SC_OK);
+        resp.setContentType(turtle ? MediaTypes.TURTLE : MediaTypes.LD_JSON);
+        resp.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        resp.setContentLength(bytes.length);
+        if (body) {
+            resp.getOutputStream().write(bytes);
+        }
+    }
+
+    /** Turtle only when it is asked for and the profile's JSON is not. */
+    private static boolean policyAsTurtle(String accept) {
+        if (accept == null || accept.isBlank()) {
+            return false;
+        }
+        String a = accept.toLowerCase(Locale.ROOT);
+        return a.contains(MediaTypes.TURTLE)
+                && !a.contains(MediaTypes.LD_JSON) && !a.contains(MediaTypes.JSON);
+    }
+
+    /**
+     * Replace a resource's ODRL policy, with the profile's JSON or with Turtle. Conditional, and
+     * mandatorily so, for the reason {@link #putAcr} gives. The policy must be the resource's own —
+     * identified as {@code {resource}.acr}, with every target the resource or the asset collection it
+     * is the source of — and every term in it one this storage enforces; anything else is refused
+     * (422), never partly applied. A policy with no rules removes the resource's own policy.
+     */
+    private void putOdrlPolicy(Req rq, Target t, HttpServletRequest req, HttpServletResponse resp)
+            throws IOException {
+        byte[] raw = readBounded(req.getInputStream(), MAX_ACR_BYTES);
+        Odrl.Policy submitted = parseOdrlPolicy(req.getContentType(), raw, OdrlPolicyStore.policyUri(t.uri()));
+
+        String etag = store.write(() -> {
+            demandOn(rq, known(rq, t.uri()), Operation.CONTROL);
+            // Compared inside the write transaction: a genuine compare-and-swap. Mandatory, as for ACP.
+            Preconditions.requirePrecondition(req, OdrlPolicyStore.etag(store, t.uri()));
+            OdrlPolicyStore.replace(store, t.uri(), submitted);
+            return OdrlPolicyStore.etag(store, t.uri());
+        });
+
+        resp.setStatus(HttpServletResponse.SC_NO_CONTENT);
+        resp.setHeader("ETag", etag);
+    }
+
+    /** A submitted ODRL policy, read by its media type. */
+    private static Odrl.Policy parseOdrlPolicy(String contentType, byte[] raw, String uid) {
+        String type = MediaTypes.bare(contentType);
+        if (MediaTypes.TURTLE.equalsIgnoreCase(type)) {
+            Model m = ModelFactory.createDefaultModel();
+            try {
+                org.apache.jena.riot.RDFParser.create()
+                        .source(new java.io.ByteArrayInputStream(raw))
+                        .base(uid)
+                        .lang(Lang.TURTLE)
+                        .parse(m);
+            } catch (RuntimeException e) {
+                throw Problem.badRequest("could not parse the policy as Turtle");
+            }
+            Set<org.apache.jena.rdf.model.Resource> policies = OdrlRdf.policyNodes(m);
+            if (policies.isEmpty()) {
+                if (m.isEmpty()) {
+                    return OdrlPolicyStore.empty(uid.substring(0, uid.length() - LwsStorageConfig.ACR_SUFFIX.length()));
+                }
+                throw Problem.unprocessable("the document holds no ODRL policy");
+            }
+            if (policies.size() > 1) {
+                throw Problem.unprocessable("a resource has one policy; the document holds " + policies.size());
+            }
+            return OdrlRdf.read(m, policies.iterator().next(), true);
+        }
+        if (MediaTypes.LD_JSON.equalsIgnoreCase(type) || MediaTypes.JSON.equalsIgnoreCase(type)) {
+            JsonStructure doc;
+            try (JsonReader r = Json.createReader(new java.io.ByteArrayInputStream(raw))) {
+                doc = r.read();
+            } catch (JsonException e) {
+                throw Problem.badRequest("could not parse the policy as JSON");
+            }
+            if (!(doc instanceof JsonObject o)) {
+                throw Problem.badRequest("a policy is a JSON object");
+            }
+            return OdrlJson.read(o, uid);
+        }
+        throw Problem.unsupportedMediaType("a resource's ODRL policy is written as " + MediaTypes.LD_JSON
+                + " (the LWS ODRL access profile's JSON) or " + MediaTypes.TURTLE);
     }
 
     // --- Create -------------------------------------------------------------
@@ -2833,13 +2984,13 @@ public class LwsServlet extends HttpServlet {
                     dirs.add(keyForUri(node.uri()));
                 }
                 reg.remove(node.uri());
-                // And forget the node's access control resource, in the SAME transaction. Nothing
-                // else does: the ACR lives in urn:lws:acp, which reg.remove() never touches, so a
-                // deleted resource's policy would otherwise linger and — in the slug storage, where
-                // a URI is reused — silently govern whatever is next created at that URI. (H6.)
-                // Reference-counted, so a policy this node shares with a surviving resource's ACR is
-                // left intact.
-                AcrStore.purge(store, node.uri());
+                // And forget every policy that governs the node, in the SAME transaction and in both
+                // policy languages. Nothing else does: policies live in urn:lws:acp and urn:lws:odrl,
+                // which reg.remove() never touches, so a deleted resource's policy would otherwise
+                // linger and — in the slug storage, where a URI is reused — silently govern whatever
+                // is next created at that URI. (H6.) A policy this node shares with a surviving
+                // resource is left intact.
+                AccessControl.purge(store, node.uri());
             }
             return new Doomed(r, blobs, dirs, plan);
         });

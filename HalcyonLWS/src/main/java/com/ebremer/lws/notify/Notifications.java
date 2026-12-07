@@ -87,9 +87,17 @@ public final class Notifications {
     private final LwsStore store;
     private final LwsStorageConfig cfg;
 
+    /** The policy language a subscriber's access to a change is judged in: the storage's own. */
+    private final AccessControl language;
+
     public Notifications(LwsStore store, LwsStorageConfig cfg) {
+        this(store, cfg, AccessControl.configured());
+    }
+
+    public Notifications(LwsStore store, LwsStorageConfig cfg, AccessControl language) {
         this.store = store;
         this.cfg = cfg;
+        this.language = language;
     }
 
     // --- Subscriptions ------------------------------------------------------
@@ -534,7 +542,7 @@ public final class Notifications {
             // One engine per subscriber: its memo caches a decision by resource URI, and that answer
             // is only valid for a single agent — a shared engine would leak one subscriber's ALLOW to
             // the next. Reused across this subscriber's changes.
-            AccessEngine authz = AccessControl.configured().engine(store);
+            AccessEngine authz = language.engine(store);
             List<JsonObject> activities = new ArrayList<>();
             for (Change c : changes) {
                 if (!covered(topics, c.resourceUri())
