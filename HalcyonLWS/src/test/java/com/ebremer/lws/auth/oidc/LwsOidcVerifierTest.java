@@ -30,7 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * {@link LwsOidcVerifier} end to end: a real RS256 ID Token whose CID (served from a loopback
  * server) names the token's issuer as its OpenID Provider verifies to an AgentContext carrying
  * the CID URL; a token with a non-URL {@code sub} is not this verifier's kind; a CID that names a
- * different issuer, and an expired token, are rejected.
+ * different issuer, an expired token, and one whose {@code aud} does not include its client
+ * identifier (lws10-authn-openid, w3c/lws-protocol#315) are rejected.
  */
 class LwsOidcVerifierTest {
 
@@ -85,13 +86,88 @@ class LwsOidcVerifierTest {
                 () -> verifier.tryAuthenticate(PresentedToken.parse("Bearer " + token), null));
     }
 
+    @Test
+    void rejectsACredentialWhoseAudienceOmitsItsClient() throws IOException {
+        // "The aud claim MUST include the client identifier" (lws10-authn-openid of 3 December 2026):
+        // a token issued to another client, presented under this azp, would act as this client.
+        String base = start(null);
+        String token = sign(Jwts.builder().issuer(base).subject(base + "/cid").claim("azp", "client-x")
+                .audience().add("client-y").add("https://as.example").and());
+        InvalidBearerTokenException e = assertThrows(InvalidBearerTokenException.class,
+                () -> verifier.tryAuthenticate(PresentedToken.parse("Bearer " + token), null));
+        assertEquals("invalid_token", e.error());
+    }
+
+    @Test
+    void rejectsACredentialWithAClientAndNoAudience() throws IOException {
+        String base = start(null);
+        String token = sign(Jwts.builder().issuer(base).subject(base + "/cid").claim("azp", "client-x"));
+        assertThrows(InvalidBearerTokenException.class,
+                () -> verifier.tryAuthenticate(PresentedToken.parse("Bearer " + token), null));
+    }
+
+    @Test
+    void acceptsAnAudienceThatIncludesTheClientAmongOthers() throws IOException {
+        // The suite's own example: aud is the client and an authorization server.
+        String base = start(null);
+        String token = sign(Jwts.builder().issuer(base).subject(base + "/cid").claim("azp", "client-x")
+                .audience().add("client-x").add("https://as.example").and());
+        assertEquals("client-x",
+                verifier.tryAuthenticate(PresentedToken.parse("Bearer " + token), null).clientId());
+    }
+
+    @Test
+    void acceptsASingleStringAudienceThatIsTheClient() throws IOException {
+        String base = start(null);
+        String token = sign(Jwts.builder().issuer(base).subject(base + "/cid").claim("azp", "client-x")
+                .audience().single("client-x"));
+        assertEquals("client-x",
+                verifier.tryAuthenticate(PresentedToken.parse("Bearer " + token), null).clientId());
+    }
+
+    @Test
+    void aClientIdClaimIsBoundToTheAudienceToo() throws IOException {
+        // With no azp, the client_id claim names the client, and the same rule holds for it.
+        String base = start(null);
+        String bound = sign(Jwts.builder().issuer(base).subject(base + "/cid").claim("client_id", "client-x")
+                .audience().add("client-x").and());
+        assertEquals("client-x",
+                verifier.tryAuthenticate(PresentedToken.parse("Bearer " + bound), null).clientId());
+        String unbound = sign(Jwts.builder().issuer(base).subject(base + "/cid").claim("client_id", "client-x")
+                .audience().add("client-y").and());
+        assertThrows(InvalidBearerTokenException.class,
+                () -> verifier.tryAuthenticate(PresentedToken.parse("Bearer " + unbound), null));
+    }
+
+    @Test
+    void aCredentialNamingNoClientIsNotBoundToOne() throws IOException {
+        // No azp and no client_id: nothing for aud to include. Verified, as before, with no client,
+        // so it satisfies no client constraint and the token endpoint will not exchange it.
+        String base = start(null);
+        String token = sign(Jwts.builder().issuer(base).subject(base + "/cid")
+                .audience().add("some-client").and());
+        AgentContext ctx = verifier.tryAuthenticate(PresentedToken.parse("Bearer " + token), null);
+        assertEquals(base + "/cid", ctx.cidUrl());
+        assertNull(ctx.clientId());
+    }
+
     // --- fixtures -------------------------------------------------------------------------
 
+    /** An LWS credential issued to client-x: its {@code azp}, and its {@code aud}. */
     private String mint(String iss, String sub, Date exp) {
         return Jwts.builder()
                 .header().keyId(KID).and()
                 .issuer(iss).subject(sub).claim("azp", "client-x")
+                .audience().add("client-x").and()
                 .expiration(exp)
+                .signWith(RSA.getPrivate(), Jwts.SIG.RS256)
+                .compact();
+    }
+
+    /** Signs with the provider's key, expiring in five minutes. */
+    private static String sign(io.jsonwebtoken.JwtBuilder b) {
+        return b.header().keyId(KID).and()
+                .expiration(Date.from(Instant.now().plusSeconds(300)))
                 .signWith(RSA.getPrivate(), Jwts.SIG.RS256)
                 .compact();
     }

@@ -5,9 +5,13 @@ HalcyonLWS is a Maven sub-module (package root `com.ebremer.lws`) that implement
 conformant storage server inside Halcyon:
 
 - **[lws10-core](https://w3c.github.io/lws-protocol/lws10-core/)** — resources, containers, content
-  negotiation, conditional requests, linksets, discovery, the **authorization framework** (an
-  OAuth 2.0 authorization server exchanging credentials for access tokens), notifications, and
-  ODRL-based access requests & grants
+  negotiation, conditional requests, linksets, discovery and notifications
+- **[lws10-oauth](https://w3c.github.io/lws-protocol/lws10-oauth/)** — the **authorization framework**
+  (an OAuth 2.0 authorization server exchanging credentials for access tokens), core's until
+  23 November 2026
+- **[lws10-access](https://w3c.github.io/lws-protocol/lws10-access/)** and
+  **[lws10-odrl-profile](https://w3c.github.io/lws-protocol/lws10-odrl-profile/)** — ODRL-based access
+  requests & grants, core's until 3 December 2026
 - **[lws10-index](https://w3c.github.io/lws-protocol/lws10-index/)** — a Type Index and a Type Search
   service, the latter over the HTTP `QUERY` method
 - **[lws10-notifications-webhook](https://w3c.github.io/lws-protocol/lws10-notifications-webhook/)** —

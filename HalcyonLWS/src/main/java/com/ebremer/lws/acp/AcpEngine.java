@@ -199,7 +199,7 @@ public final class AcpEngine {
 
     /**
      * Whether every access-grant constraint recorded on an ACR node holds for {@code target} and
-     * this request (lws10-core 11.3.5: "all of them MUST be satisfied"). Evaluated against the
+     * this request (lws10-odrl-profile §8: "all of them MUST be satisfied"). Evaluated against the
      * resource as it is now, so a grant constrained to a media type stops applying the moment a PUT
      * changes it. An ACR with no constraint nodes (every ordinary ACR) holds trivially.
      *

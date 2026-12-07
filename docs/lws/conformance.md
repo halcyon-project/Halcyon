@@ -2,21 +2,32 @@
 
 ## Specification baseline
 
-HalcyonLWS is tracked against the **W3C LWS Protocol specifications as they stood on 30 November 2026** —
-[`w3c/lws-protocol`](https://github.com/w3c/lws-protocol) @ `81768d3`: the core Working Draft
-[`WD-lws10-core-20261123`](https://www.w3.org/TR/2026/WD-lws10-core-20261123/), the authentication suites'
-Working Drafts of 16 November, and the editor's drafts of the new **LWS OAuth Profile** (`lws10-oauth`), the
-vocabulary, the index services and the webhook suite. These are unofficial proposals, not Recommendations:
-they change, and this document records *which* revision the code follows so that a future reader can
-tell a deliberate divergence from a stale implementation.
+HalcyonLWS is tracked against the **W3C LWS Protocol specifications as they stood on 3 December 2026** —
+[`w3c/lws-protocol`](https://github.com/w3c/lws-protocol) @ `c301ba4`: the core Working Draft
+[`WD-lws10-core-20261203`](https://www.w3.org/TR/2026/WD-lws10-core-20261203/), the OpenID Connect suite's
+Working Draft of the same day
+([`WD-lws10-authn-openid-20261203`](https://www.w3.org/TR/2026/WD-lws10-authn-openid-20261203/)), the other
+authentication suites' Working Drafts of 16 November, and the editor's drafts of the **LWS OAuth Profile**
+(`lws10-oauth`), the new **LWS Access Requests and Grants** (`lws10-access`) and **LWS ODRL Access Profile**
+(`lws10-odrl-profile`), the vocabulary, the index services and the webhook suite. These are unofficial
+proposals, not Recommendations: they change, and this document records *which* revision the code follows
+so that a future reader can tell a deliberate divergence from a stale implementation.
 
-Three changes since the previous baseline, `db64f56` (9 November), are normative for a storage, and each
-needed code ([the section below](#after-9-november-to-30-november)): every LWS document is **JSON-LD in
-the LWS profile**, `application/ld+json; profile="https://www.w3.org/ns/lws/v1"`, instead of `application/lws+json` (#307); the storage
-description is **`application/cid`** (#306); and a container member describes its **`representations`**
-(#277). Core's Authentication and Authorization moved, unchanged, into the LWS OAuth Profile (#299).
+Three changes since the previous baseline, `81768d3` (30 November), all merged on 3 December
+([the section below](#after-30-november-to-3-december)). One is normative for a storage and needed code:
+an ID Token's **`aud` MUST include its client identifier** (#315), which the OpenID verifier and the CID URL
+login now check. One turned a SHOULD into a MUST this server already met: an authorization server MUST
+support, and list, the **`https` subject identifier type** (#312). And core's **Access Requests and Grants
+moved**, unchanged, into two documents of their own, `lws10-access` and `lws10-odrl-profile` (#310).
 
-The baseline before, `db64f56` (9 November), brought one normative change over `9a08ff6` (19 October),
+The baseline before, `81768d3` (30 November), brought three changes over `db64f56` (9 November), each
+normative for a storage and each needing code ([its section](#after-9-november-to-30-november)): every LWS
+document is **JSON-LD in the LWS profile**, `application/ld+json; profile="https://www.w3.org/ns/lws/v1"`,
+instead of `application/lws+json` (#307); the storage description is **`application/cid`** (#306); and a
+container member describes its **`representations`** (#277). Core's Authentication and Authorization
+moved, unchanged, into the LWS OAuth Profile (#299).
+
+Earlier, `db64f56` (9 November) brought one normative change over `9a08ff6` (19 October),
 which needed no code ([its section](#after-19-october-to-9-november)): #263 made a create in a container that does not
 exist the **Target Not Found** outcome, `404`. Checking it turned up an undocumented extension, the disk
 mirror's creating `PUT`, now divergence 17.
@@ -32,11 +43,13 @@ core test suite the README then linked (#213).
 
 | Specification | Document | Followed |
 |---|---|---|
-| [lws10-core](https://w3c.github.io/lws-protocol/lws10-core/) | Resources, containers, operations, metadata, discovery, notifications, access requests & grants, media types, pagination | ● |
+| [lws10-core](https://w3c.github.io/lws-protocol/lws10-core/) | Resources, containers, operations, metadata, discovery, notifications, media types, pagination | ● |
 | [lws10-oauth](https://w3c.github.io/lws-protocol/lws10-oauth/) | The LWS OAuth Profile: authentication credentials and the **authorization** framework (RFC 9728 discovery, token exchange, token validation), core's Authentication and Authorization until 23 November 2026 | ● |
+| [lws10-access](https://w3c.github.io/lws-protocol/lws10-access/) | Access requests and grants: discovery (`AccessRequestService`, `AccessGrantService`), the data model, the JSON-LD serialization, the endpoints, notifications; core's Access Requests and Grants until 3 December 2026 | ● `sharing/AccessSharing` |
+| [lws10-odrl-profile](https://w3c.github.io/lws-protocol/lws10-odrl-profile/) | The ODRL access profile (`https://www.w3.org/ns/lws#AccessProfile`): types, actions, assignee, targets, constraints; core's Access Profile until 3 December 2026 | ● every constraint enforced, `purpose` never satisfied (divergences 6, 7) |
 | [lws10-index](https://w3c.github.io/lws-protocol/lws10-index/) | Type Index Service, Type Search Service | ● |
 | [lws10-notifications-webhook](https://w3c.github.io/lws-protocol/lws10-notifications-webhook/) | Webhook subscriptions, RFC 9421 signed delivery | ● |
-| [lws10-authn-openid](https://w3c.github.io/lws-protocol/lws10-authn-openid/) | ID Token as an authentication credential, CID URL → CID document → OpenID Provider | ● |
+| [lws10-authn-openid](https://w3c.github.io/lws-protocol/lws10-authn-openid/) | ID Token as an authentication credential, CID URL → CID document → OpenID Provider; `azp` the client, which `aud` MUST include | ● |
 | [lws10-vocab](https://w3c.github.io/lws-protocol/lws10-vocab/) | The LWS vocabulary and the terms the JSON-LD context maps | ● |
 | [lws10-authn-ssi-cid](https://w3c.github.io/lws-protocol/lws10-authn-ssi-cid/) | Self-signed controlled-identifier credentials (HTTPS, `did:key`, `did:web` subjects) | ● `auth/cid/SelfIssuedCidVerifier` |
 | [lws10-authn-saml](https://w3c.github.io/lws-protocol/lws10-authn-saml/) | SAML 2.0 assertions as credentials | ○ not implemented |
@@ -45,7 +58,9 @@ core test suite the README then linked (#213).
 An authentication suite is a separate specification precisely so that a server can implement the
 ones its deployment needs; lws10-core requires the *authorization framework* (the LWS OAuth Profile, since
 23 November 2026), not every suite. The
-two unimplemented suites are recorded as open items below rather than as divergences.
+two unimplemented suites are recorded as open items below rather than as divergences. Nor does it require
+access requests and grants: a storage MAY advertise their services (lws10-access), and this one does, with
+the ODRL profile.
 
 ## What changed in the 21 September revision, and what it changed here
 
@@ -120,6 +135,31 @@ container's entity tag moved between two searches, and the same test passed when
 (run `96048049`, 37 passed), so it is a write made in the background (the metadata scanner finishing after
 the type was indexed) racing the test under load, not the search.
 
+### After 30 November, to 3 December
+
+| Upstream | Change | Here |
+|---|---|---|
+| [#315](https://github.com/w3c/lws-protocol/pull/315) (3 December; the OpenID Connect suite's Working Draft of that day) | **An ID Token's audience includes its client.** "The `aud` claim MUST include the client identifier and any additional target audience such as an authorization server", where it SHOULD. The client identifier is `azp`, and the validation section already required the JWT to be validated as OpenID Connect Core §3.1.3.7 describes, whose step 3 is the same rule for a client | **Code.** `LwsOidcVerifier` refuses (`invalid_token`) a credential that names a client (`azp`, else `client_id`) whose `aud`, a string or an array, does not include it, at the token endpoint and wherever a credential is presented directly: a token issued to one client would otherwise satisfy an `acp:client` matcher, or a grant's client constraint, for a client the agent never signed in with. A credential that names no client is verified, as before, with none (divergence 2). `CidOidcLogin`, the relying party whose ID Token Halcyon then presents to storages as an LWS credential, now checks what §3.1.3.7 asks of a client and it did not: `aud` contains the `client_id` the code was exchanged as, and an `azp`, if present, is that client, on login and on refresh. Pinned by ten new tests in `LwsOidcVerifierTest` and `CidOidcLoginTest`; the six refusals fail against the previous code |
+| [#312](https://github.com/w3c/lws-protocol/pull/312) | **The `https` subject identifier type.** Each value of `subject_identifier_types_supported` is a URI scheme name (`"https"`, where the text suggested `"https:"`) or `did:` and a method; an authorization server MUST support the `https` type, and the member, when present, MUST include `"https"` | **Nothing to change.** The metadata lists `["https", "did:key", "did:web"]`: `https` first and unconditionally, since the CID suite, configured on every instance, verifies HTTPS subjects, as the OpenID suite does when it is enabled. `AuthorizationServerServletTest` and the conformance harness pin the list and now cite the MUST; Touchstone's new `authz-metadata-subject-identifier-types-include-https` asks only that `"https"` be among the values |
+| [#310](https://github.com/w3c/lws-protocol/pull/310) (the core Working Draft of 3 December) | **Access requests and grants leave core.** Core's Access Requests and Grants section is now two editor's drafts: the **LWS Access Requests and Grants** (`lws10-access`: discovery, the data model, serialization, the endpoints, notifications) and the **LWS ODRL Access Profile** (`lws10-odrl-profile`: types, actions, assignee, targets, constraints), each with its own conformance classes and with the security and privacy considerations core had for them. Every normative sentence moved unchanged; the service types, the profile URI `https://www.w3.org/ns/lws#AccessProfile`, the vocabulary and the context are as they were | **Nothing on the wire.** Citations name the new documents and their sections (`AccessSharing`, `AcpEngine`, `LwsJson`, `LwsServlet`, `LwsStorageConfig`, `LWS`, the access grant tests, and these documents) in place of core's 11.2 and 11.3. The access request and grant services are advertised as before, with `conformsTo` the profile URI |
+
+Verified: HalcyonLWS's 612 tests (548 + 49 + 15), ten of them new, the MCP module's 23 LWS tests, and
+Halcyon and HalcyonMCP compiled against the changed module. The LWS test suite has not moved since
+`7a2ba98`. Touchstone `f236958` (its re-baseline on these specifications, D-0127 and D-0128: the access
+tests out of `core/`, the new MUST above; 262 tests), run locally by its `targetservers/run-all.sh`
+against a target image of this branch (`cb847f3`, built from a `git archive` of it): run `c1626141`,
+**237 passed, 1 failed, 24 inapplicable, conformant**. The new MUST,
+`authz-metadata-subject-identifier-types-include-https`, passed, and so did the OpenID suite's six tests,
+whose provider's ID Tokens carry their client in `aud`. The failure is a SHOULD added since the last
+run, `move-preserves-identifier`, which asks every storage that moves resources to keep the identifier,
+whatever it advertises: the target is the disk mirror, which renames a moved resource and says so
+(`preservesIdentifier: false`, so the MUST twin is inapplicable), divergence 15. A first run, made while
+another harness run was testing a different server, ended three index tests `cantTell` (run `006b27aa`,
+235/1/3/23): their setup `POST`s timed out queued for the store's one writer, under a suite that now runs
+more tests at once. The index module alone passed them (run `51d63331`, 39 passed, 4 inapplicable), as
+did the full run above on a quiet machine. On an idle target a type search answers in about 10 ms and a
+typed create is found by the first search after it.
+
 ## The LWS test suite
 
 The suite was a declarative manifest with no runner: `lws10/manifest.yaml` @ `b8cb134`, every entry
@@ -182,7 +222,11 @@ Each of these is a choice, with the reason it was made. None is an oversight.
    `true`). lws10-core permits it — "a server MAY support additional authorization mechanisms beyond
    this baseline" — and the default is on because turning it off invalidates every credential
    existing clients of a deployment hold. Setting it `false` is what makes an exchanged token's
-   audience confinement actually bite.
+   audience confinement actually bite. An OpenID credential presented this way that names no client
+   (no `azp`) is accepted without one, although the suite requires `azp`: OpenID Connect Core makes it
+   optional when the client is the ID Token's sole audience, and providers that follow it there omit
+   it. It then satisfies no client constraint, and the token endpoint will not exchange it. One that
+   names a client must have it in `aud` (#315), here as at the token endpoint.
 
 3. **One authorization server per instance, not per storage.** lws10-core allows either. RFC 8414
    fixes the metadata at `{issuer}/.well-known/lws-configuration`, so the issuer is the instance's
@@ -300,7 +344,7 @@ Each of these is a choice, with the reason it was made. None is an oversight.
 - **The reset LWS test suite.** `lws-contrib/lws-test-suite` restarted on 11 October as a Turtle
   manifest of step-based tests (`lws10/manifest.ttl` @ `7a2ba98`); `LwsTestSuiteConformanceTest` still
   runs the entries of the YAML manifest it replaced. Port the new entries once the manifest settles —
-  on 9 November it was still `7a2ba98`, with its deliberately failing test.
+  on 7 December it was still `7a2ba98`, with its deliberately failing test.
 - **Moves on the disk mirror, the edges.** A crash between the rename on disk and the TDB2 commit (a
   window of milliseconds) leaves a rename the reconciler takes for an external one: the content is kept,
   the subtree's types, links, ACR and owner are not. A `POST`/`PUT` into a container *while* it is being
@@ -315,8 +359,8 @@ Each of these is a choice, with the reason it was made. None is an oversight.
   over the store and the profile RDF of a listing therefore name `size` differently. Aligning the
   store needs a migration of every resource graph.
 - **Re-check against newer drafts.** Clone `w3c/lws-protocol` fresh and
-  `git log 81768d3..` over `lws10-core`, `lws10-oauth`, `lws10-index`, `lws10-notifications-webhook`,
-  `lws10-authn-*` and `lws10-vocab` — and read each PR's *whole* diff, not its title: #228 was
-  recorded here by its headline and its second half was missed. Then pull
+  `git log c301ba4..` over `lws10-core`, `lws10-oauth`, `lws10-access`, `lws10-odrl-profile`,
+  `lws10-index`, `lws10-notifications-webhook`, `lws10-authn-*` and `lws10-vocab` — and read each PR's
+  *whole* diff, not its title: #228 was recorded here by its headline and its second half was missed. Then pull
   `lws-contrib/lws-test-suite` and `git log 7a2ba98..` over `lws10/`; a new or changed entry belongs
   in `LwsTestSuiteConformanceTest`.

@@ -36,17 +36,19 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The DataSharingService (lws10-core, Access Requests and Grants): ODRL-style access requests and
- * grants.
+ * The DataSharingService (lws10-access, the LWS Access Requests and Grants, with the ODRL access
+ * profile of lws10-odrl-profile; both were core's Access Requests and Grants section until
+ * w3c/lws-protocol#310 moved them, unchanged, into documents of their own on 3 December 2026):
+ * ODRL-style access requests and grants.
  *
  * <p>An <strong>access request</strong> is a record: an agent asking a storage controller for
  * access. It grants nothing on its own. An <strong>access grant</strong> is the controller's answer,
- * and it is load-bearing — lws10-core: "When an access grant is created or revoked … it is
+ * and it is load-bearing — lws10-access: "When an access grant is created or revoked … it is
  * the responsibility of the server to adjust any underlying access policy to account for the
  * change." So creating a grant installs an ACP policy, and revoking one removes exactly that policy.
  *
  * <p><strong>Every access-profile constraint is enforced, and anything else fails closed.</strong>
- * lws10-core's access profile defines five {@code leftOperand} values — {@code client},
+ * The ODRL access profile (lws10-odrl-profile §8) defines five {@code leftOperand} values — {@code client},
  * {@code format}, {@code type}, {@code purpose} and {@code dateTime} — and "a server advertising
  * support for this profile MUST support" all five. A single {@code client eq} becomes an
  * {@code acp:client} matcher, and {@code dateTime} the validity window the ACP engine honours. The
@@ -107,7 +109,7 @@ public final class AccessSharing {
     }
 
     /**
-     * The target matchers lws10-core's access profile defines, each accepted as the term the LWS
+     * The target matchers the ODRL access profile defines (lws10-odrl-profile §7), each accepted as the term the LWS
      * context maps and as the full IRI the spec writes it with. A matcher outside this set is
      * refused: a grant that named one and had its {@code value}s honoured anyway would govern
      * resources it did not describe.
@@ -245,7 +247,7 @@ public final class AccessSharing {
         LOG.info("access grant {} by {} installed {} policy node(s)", id, agent.cidUrl(),
                 policies.size());
 
-        // SHOULD (lws10-core): tell each assignee they were granted access. Best-effort and
+        // SHOULD (lws10-access §8.1): tell each assignee they were granted access. Best-effort and
         // off-thread — the grant is already committed above, so a missing or unreachable inbox never
         // fails the grant. A public grant (foaf:Agent) has no assignee to notify.
         for (Policy p : policies) {
@@ -577,7 +579,7 @@ public final class AccessSharing {
         }
 
         // An optional inbox to notify the assignee at when the grant is created (a spec SHOULD).
-        // lws10-core puts inbox on the grant itself (11.2.3); a per-policy inbox, which this
+        // lws10-access puts inbox on the grant itself (§5.3); a per-policy inbox, which this
         // storage once read instead, is still honoured when the grant has none.
         String inbox = documentInbox;
         if (inbox == null && ap.get("inbox") != null) {
@@ -651,7 +653,7 @@ public final class AccessSharing {
 
     /**
      * A client, format, type or purpose constraint's values: {@code eq} takes one string,
-     * {@code isAnyOf} an array of them (lws10-core 11.3.5). Client, type and purpose values are
+     * {@code isAnyOf} an array of them (lws10-odrl-profile §8). Client, type and purpose values are
      * URIs; a format value is a media type, compared by its essence (type/subtype, lower case).
      */
     private static List<String> operandValues(String left, String op, JsonValue rv) {
@@ -729,7 +731,8 @@ public final class AccessSharing {
     }
 
     /**
-     * The access data model, checked before anything is stored (lws10-core 11.2 and 11.3): the
+     * The access data model, checked before anything is stored (lws10-access §5 and
+     * lws10-odrl-profile): the
      * storage property is REQUIRED and names this storage; an inbox, if present, MUST be a URI;
      * access is REQUIRED, a collection of one or more objects; and each access policy has a type
      * including AccessPolicy, an action and an assignee, which are REQUIRED, and a target that,

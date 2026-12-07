@@ -21,7 +21,7 @@ import java.util.List;
  * against, and which credentials this server will take. Nothing about the flow is hardcoded on
  * either side.
  *
- * <p>Beyond RFC 8414's members it carries the two lws10-core defines:
+ * <p>Beyond RFC 8414's members it carries the two lws10-oauth defines:
  *
  * <ul>
  *   <li>{@code subject_token_types_supported} — the {@code subject_token_type} values the token
@@ -29,7 +29,11 @@ import java.util.List;
  *   <li>{@code subject_identifier_types_supported} — {@code https}, for the CID URLs both suites
  *       dereference to a controlled identifier document, and with the CID suite
  *       ({@code SelfIssuedCidVerifier}) also {@code did:key} and {@code did:web}, the DID methods
- *       its verifier resolves. Stated rather than left to the {@code ["https"]} default.</li>
+ *       its verifier resolves. Stated rather than left to the {@code ["https"]} default. Each value
+ *       is a URI scheme name, or {@code did:} and a method; since w3c/lws-protocol#312 (3 December
+ *       2026) an authorization server MUST support the {@code https} type and the member, when
+ *       present, MUST include {@code "https"}, which it always does: the CID suite, configured on
+ *       every instance, verifies HTTPS subjects.</li>
  * </ul>
  *
  * <p>Anonymous and cacheable: it names no agent, and a client needs it <em>before</em> it can
@@ -66,9 +70,12 @@ public final class AuthorizationServerMetadataServlet extends HttpServlet {
     }
 
     /**
-     * {@code https} for the OpenID suite's CID URLs; with the CID suite (advertised by its token type,
-     * {@code ...:jwt}) also the DID methods its verifier resolves, {@code did:key} and
+     * {@code https} for the CID URLs both suites verify; with the CID suite (advertised by its token
+     * type, {@code ...:jwt}) also the DID methods its verifier resolves, {@code did:key} and
      * {@code did:web}.
+     *
+     * <p>{@code https} unconditionally and first: lws10-oauth requires an authorization server to
+     * support it, and this member, when present, to include it (#312).
      */
     private static JsonArrayBuilder identifierTypes(List<String> subjectTokenTypes) {
         JsonArrayBuilder types = Json.createArrayBuilder().add("https");

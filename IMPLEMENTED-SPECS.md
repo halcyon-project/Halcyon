@@ -55,6 +55,13 @@ subset — e.g. read-only, one profile, or client-of) · ○ vocabulary / refere
 > document is JSON-LD in the LWS profile instead of `application/lws+json` (#307), the storage description
 > is `application/cid` (#306), and a container member describes its `representations` (#277); the earlier
 > drafts' media types are still answered to clients that ask for them._
+>
+> _Revised 2026-12-07: brought to the specifications of 3 December 2026 (`w3c/lws-protocol` @ `c301ba4`,
+> core `WD-lws10-core-20261203` and the OpenID Connect suite's WD of the same day): an ID Token's `aud`
+> MUST include its client identifier (#315), now checked by the verifier and by the CID URL login; an
+> authorization server MUST support, and list, the `https` subject identifier type (#312), which it
+> already did; and core's Access Requests and Grants moved, unchanged, into the LWS Access Requests and
+> Grants and the LWS ODRL Access Profile (#310)._
 
 ---
 
@@ -65,7 +72,7 @@ lws10-notifications-webhook"*); the `Halcyon` web app is an LWS *client* (the St
 `com.ebremer.halcyon.lws.*`).
 
 The LWS drafts are unofficial proposals and they move. The revision the code follows —
-[`w3c/lws-protocol`](https://github.com/w3c/lws-protocol) @ `81768d3`, **30 November 2026** — together
+[`w3c/lws-protocol`](https://github.com/w3c/lws-protocol) @ `c301ba4`, **3 December 2026** — together
 with every deliberate divergence from it, and how the
 [LWS 1.0 test suite](https://github.com/lws-contrib/lws-test-suite) fares against it, is recorded in
 [`docs/lws/conformance.md`](docs/lws/conformance.md).
@@ -73,12 +80,12 @@ with every deliberate divergence from it, and how the
 | Specification | Coverage | Module | Notes |
 |---|---|---|---|
 | [LWS 1.0 Core](https://w3c.github.io/lws-protocol/lws10-core/) | ● | HalcyonLWS | Data resources & containers; `GET`/`HEAD`/`OPTIONS`/`POST`/`PUT`/`PATCH`/`DELETE`/`QUERY`; content negotiation; conditional requests; byte ranges; keyset pagination; the storage description as a CID document; linksets (`.meta`) & access-control resources (`.acr`); the `lws#storage` discovery link. `LwsServlet`, `capability/*`. |
-| **LWS 1.0 Core — Authorization framework** | ● | HalcyonLWS | An embedded OAuth 2.0 authorization server: RFC 8414 metadata at `/.well-known/lws-configuration`, RFC 8693 token exchange, RFC 9068 `at+jwt` access tokens, and storage-side validation (`aud` includes the storage). Discovery by RFC 9728: every `401` carries `resource_metadata` and the `lws#storage` link, and each storage serves its protected resource metadata (`as_uri`/`realm` kept behind `:LWSLegacyChallenge`). `oauth/*`, `auth/AccessTokenValidator`, `auth/BearerTokenValidator`. |
+| **[LWS OAuth Profile](https://w3c.github.io/lws-protocol/lws10-oauth/) — the authorization framework** (core's until 23 November 2026) | ● | HalcyonLWS | An embedded OAuth 2.0 authorization server: RFC 8414 metadata at `/.well-known/lws-configuration`, RFC 8693 token exchange, RFC 9068 `at+jwt` access tokens, and storage-side validation (`aud` includes the storage). Discovery by RFC 9728: every `401` carries `resource_metadata` and the `lws#storage` link, and each storage serves its protected resource metadata (`as_uri`/`realm` kept behind `:LWSLegacyChallenge`). `oauth/*`, `auth/AccessTokenValidator`, `auth/BearerTokenValidator`. |
 | [LWS 1.0 Notifications (webhook)](https://w3c.github.io/lws-protocol/lws10-notifications-webhook/) | ● | HalcyonLWS | Webhook subscriptions with signed delivery (RFC 9421), `keyid` a resolvable `{storage}#{thumbprint}` URL; the notification data model itself is lws10-core. `notify/Notifications`, `notify/HttpMessageSignatures`. |
 | [LWS 1.0 Search and Type Index](https://w3c.github.io/lws-protocol/lws10-index/) | ● | HalcyonLWS | Type Index (`GET`) + Type Search over the HTTP `QUERY` method only, authorization-filtered by construction; page links carry a sealed filter. |
-| [LWS 1.0 Authentication Suite: OpenID Connect](https://w3c.github.io/lws-protocol/lws10-authn-openid/) | ● | HalcyonLWS | An ID Token as an authentication credential: `sub` dereferenced to a controlled identifier document that names `iss` as its `lws:OpenIdProvider`, `azp` as the client identifier. Exchangeable at the token endpoint, and (optionally) presentable directly. `auth/oidc/*`. |
+| [LWS 1.0 Authentication Suite: OpenID Connect](https://w3c.github.io/lws-protocol/lws10-authn-openid/) | ● | HalcyonLWS | An ID Token as an authentication credential: `sub` dereferenced to a controlled identifier document that names `iss` as its `lws:OpenIdProvider`, `azp` as the client identifier, which `aud` must include (#315). Exchangeable at the token endpoint, and (optionally) presentable directly. `auth/oidc/*`. |
 | [LWS 1.0 Authentication Suite: Self-signed Identity using Controlled Identifiers](https://w3c.github.io/lws-protocol/lws10-authn-ssi-cid/) | ● | HalcyonLWS | A JWT the subject signs itself (`sub` = `iss` = `client_id`), subject token type `...:jwt`: the subject dereferenced to its controlled identifier document (HTTPS fetched and SSRF-checked, `did:web` from its HTTPS URL, `did:key` derived locally), the `kid` selecting an `authentication` method (`JsonWebKey` or `Multikey`, not revoked or expired), `aud` naming the authorization server (or the storage, when presented directly). `auth/cid/*`. |
-| LWS 1.0 Core — Access Requests & Grants | ◐ | HalcyonLWS | ODRL access requests and grants that install/remove real ACP policies, with the target matcher checked and every access-profile constraint enforced (`purpose` fails closed). `sharing/AccessSharing`. |
+| [LWS Access Requests and Grants](https://w3c.github.io/lws-protocol/lws10-access/) and [LWS ODRL Access Profile](https://w3c.github.io/lws-protocol/lws10-odrl-profile/) (core's until 3 December 2026, #310) | ◐ | HalcyonLWS | ODRL access requests and grants that install/remove real ACP policies, with the target matcher checked and every access-profile constraint enforced (`purpose` fails closed). `sharing/AccessSharing`. |
 | LWS JSON-LD in the LWS profile (`application/ld+json; profile="https://www.w3.org/ns/lws/v1"`, #307) and `application/cid` representations (and the earlier drafts' `application/lws+json`, `application/lws+cid`) | ● | HalcyonLWS | Native (no runtime `@context` fetch — the normative context URI is not yet published, which lws10-core also advises against relying on). Containers also in the **LWS profile** (#253) as Turtle, N-Triples, N-Quads and TriG: the JSON-LD read with the bundled Working Group context, so isomorphic by construction. `json/LwsJson`, `json/LwsRdf`, `http/Negotiation`, `vocab/Terms`. |
 | LWS ContentStore SPI (S3 backend) | ◐ | HalcyonLWS-S3 | An out-of-tree `ContentStoreProvider` implementation; in-house SPI, not a public standard. `S3ContentStoreProvider`. |
 
@@ -121,11 +128,11 @@ a plain bearer check: OIDC discovery, dynamic client registration, PKCE, refresh
 
 | Specification | Coverage | Module | Notes |
 |---|---|---|---|
-| OpenID Connect Core 1.0 | ● | Halcyon, HalcyonLWS, HalcyonMCP | RP login via `pac4j-oidc` + `KeycloakOidcConfiguration` (`Halcyon`); an interactive **CID URL** Authorization-Code login (`auth/oidc/CidOidcLogin`); bearer resource-server validation with nonce/issuer/exp/audience checks (`auth/oidc/LwsOidcVerifier`, `auth/BearerTokenVerifier`). |
+| OpenID Connect Core 1.0 | ● | Halcyon, HalcyonLWS, HalcyonMCP | RP login via `pac4j-oidc` + `KeycloakOidcConfiguration` (`Halcyon`); an interactive **CID URL** Authorization-Code login (`auth/oidc/CidOidcLogin`); bearer resource-server validation with nonce/issuer/exp/audience checks (`auth/oidc/LwsOidcVerifier`, `auth/BearerTokenVerifier`); §3.1.3.7's `aud` ∋ client (and `azp`) on the CID URL login's ID Token, and `aud` ∋ `azp` on a presented LWS credential. |
 | OpenID Connect Discovery 1.0 | ● | HalcyonLWS, HalcyonMCP | `/.well-known/openid-configuration` fetch with issuer self-consistency check; `kid`-keyed JWKS cache with rotation. `auth/oidc/OidcDiscovery`, `auth/oidc/OidcKeys`, `auth/JwksCache`. |
-| **RFC 8693 — OAuth 2.0 Token Exchange** | ● | HalcyonLWS | The grant lws10-core requires of an LWS authorization server: an authentication credential as `subject_token`, a storage as `resource`, an access token out. `oauth/TokenExchange`, `oauth/TokenEndpointServlet`. |
-| **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens** | ● | HalcyonLWS | Issued `typ: at+jwt`, `ES256`, with every claim lws10-core makes REQUIRED; validated on presentation. `oauth/AccessTokenKeys`, `auth/AccessTokenValidator`. |
-| **RFC 8414 — OAuth 2.0 Authorization Server Metadata** | ● | HalcyonLWS | Served at `/.well-known/lws-configuration` (the path lws10-core fixes), with the LWS-specific `subject_token_types_supported` and `subject_identifier_types_supported`. `oauth/AuthorizationServerMetadataServlet`. |
+| **RFC 8693 — OAuth 2.0 Token Exchange** | ● | HalcyonLWS | The grant lws10-oauth requires of an LWS authorization server: an authentication credential as `subject_token`, a storage as `resource`, an access token out. `oauth/TokenExchange`, `oauth/TokenEndpointServlet`. |
+| **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens** | ● | HalcyonLWS | Issued `typ: at+jwt`, `ES256`, with every claim lws10-oauth makes REQUIRED; validated on presentation. `oauth/AccessTokenKeys`, `auth/AccessTokenValidator`. |
+| **RFC 8414 — OAuth 2.0 Authorization Server Metadata** | ● | HalcyonLWS | Served at `/.well-known/lws-configuration` (the path lws10-oauth fixes), with the LWS-specific `subject_token_types_supported` and `subject_identifier_types_supported` (`https` always, and first: an LWS authorization server MUST support it, #312). `oauth/AuthorizationServerMetadataServlet`. |
 | OpenID Connect / OAuth 2.0 Dynamic Client Registration (RFC 7591) | ● | HalcyonLWS | Registers a public client (PKCE, `token_endpoint_auth_method: none`, code grant) at the OP a user's CID document names; caches `client_id` per issuer. `auth/oidc/DynamicClientRegistrar`. |
 | RFC 7636 — PKCE | ● | HalcyonLWS, Halcyon | `code_challenge`/`code_verifier`, `code_challenge_method=S256`, on every Authorization-Code flow. `auth/oidc/CidOidcLogin`, `server/CidLoginServlet`; Keycloak realm pins `pkce.code.challenge.method: S256`. |
 | RFC 6749 — OAuth 2.0 | ● | HalcyonLWS, Halcyon | Authorization-Code grant + refresh-token grant (`§6`); `state` (CSRF) & `nonce` (replay) defenses. `auth/oidc/CidOidcLogin`. |

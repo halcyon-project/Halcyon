@@ -30,7 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * {@link CidOidcLogin} end to end against a loopback OP: begin() discovers the OP from the CID URL
  * and builds a PKCE Authorization-Code redirect; complete() exchanges the code and validates the
- * ID Token — accepting only when state, nonce and (crucially) the CID URL binding all hold. Also
+ * ID Token — accepting only when state, nonce, the client the token was issued to (its {@code aud}
+ * and {@code azp}) and (crucially) the CID URL binding all hold. Also
  * covers RFC 7591 dynamic client registration: with no configured client id, begin() self-registers
  * at the OP's registration endpoint and drives the flow as the returned client, caching per issuer.
  */
@@ -125,6 +126,52 @@ class CidOidcLoginTest {
     }
 
     @Test
+    void rejectsAnIdTokenIssuedToAnotherClient() throws IOException {
+        // OpenID Connect Core 3.1.3.7: aud MUST contain this client's client_id. The token is then
+        // presented to storages as an LWS credential whose aud MUST include its client (#315).
+        String cidUrl = start(true);
+        Redirect r = login.begin(cidUrl);
+        setTokenResponse(mint(cidUrl, r.pending().nonce(), "another-client"));
+        CidOidcLogin.CidLoginException e = assertThrows(CidOidcLogin.CidLoginException.class,
+                () -> login.complete(r.pending(), "the-code", r.pending().state()));
+        assertTrue(e.getMessage().contains("not issued to this client"), e.getMessage());
+    }
+
+    @Test
+    void rejectsAnIdTokenWithNoAudience() throws IOException {
+        String cidUrl = start(true);
+        Redirect r = login.begin(cidUrl);
+        setTokenResponse(sign(Jwts.builder().issuer(base).subject(cidUrl)
+                .claim("nonce", r.pending().nonce()).claim("azp", "halcyon-local")));
+        assertThrows(CidOidcLogin.CidLoginException.class,
+                () -> login.complete(r.pending(), "the-code", r.pending().state()));
+    }
+
+    @Test
+    void rejectsAnAuthorizedPartyThatIsNotThisClient() throws IOException {
+        // This client is among the audiences, but the token was issued to (azp) another one: as an
+        // LWS credential it would act as that client.
+        String cidUrl = start(true);
+        Redirect r = login.begin(cidUrl);
+        setTokenResponse(sign(Jwts.builder().issuer(base).subject(cidUrl)
+                .claim("nonce", r.pending().nonce()).claim("azp", "another-client")
+                .audience().add("another-client").add("halcyon-local").and()));
+        assertThrows(CidOidcLogin.CidLoginException.class,
+                () -> login.complete(r.pending(), "the-code", r.pending().state()));
+    }
+
+    @Test
+    void acceptsSeveralAudiencesThatIncludeThisClient() throws IOException {
+        // lws10-authn-openid's own example: aud is the client and an authorization server.
+        String cidUrl = start(true);
+        Redirect r = login.begin(cidUrl);
+        setTokenResponse(sign(Jwts.builder().issuer(base).subject(cidUrl)
+                .claim("nonce", r.pending().nonce()).claim("azp", "halcyon-local")
+                .audience().add("halcyon-local").add("https://as.example").and()));
+        assertEquals(cidUrl, login.complete(r.pending(), "the-code", r.pending().state()).cidUrl());
+    }
+
+    @Test
     void beginRefusesACidUrlThatNamesNoOpenIdProvider() throws IOException {
         String cidUrl = start(false);
         assertThrows(CidOidcLogin.CidLoginException.class, () -> login.begin(cidUrl));
@@ -140,7 +187,7 @@ class CidOidcLoginTest {
         assertTrue(r.authorizationUrl().contains("client_id=dyn-client-1"), r.authorizationUrl());
         assertEquals("dyn-client-1", r.pending().clientId());
 
-        setTokenResponse(mint(cidUrl, r.pending().nonce()));
+        setTokenResponse(mint(cidUrl, r.pending().nonce(), "dyn-client-1"));
         assertEquals(cidUrl, dyn.complete(r.pending(), "the-code", r.pending().state()).cidUrl());
     }
 
@@ -180,9 +227,19 @@ class CidOidcLoginTest {
     // --- fixtures -------------------------------------------------------------------------
 
     private String mint(String sub, String nonce) {
-        return Jwts.builder()
-                .header().keyId(KID).and()
-                .issuer(base).subject(sub).claim("nonce", nonce).claim("azp", "halcyon-local")
+        return mint(sub, nonce, "halcyon-local");
+    }
+
+    /** An ID Token issued to {@code client}: its {@code azp}, and its {@code aud}. */
+    private String mint(String sub, String nonce, String client) {
+        return sign(Jwts.builder()
+                .issuer(base).subject(sub).claim("nonce", nonce).claim("azp", client)
+                .audience().add(client).and());
+    }
+
+    /** Signs with the OP's key, expiring in five minutes. */
+    private static String sign(io.jsonwebtoken.JwtBuilder b) {
+        return b.header().keyId(KID).and()
                 .expiration(Date.from(Instant.now().plusSeconds(300)))
                 .signWith(RSA.getPrivate(), Jwts.SIG.RS256)
                 .compact();
@@ -201,6 +258,7 @@ class CidOidcLoginTest {
         return Jwts.builder()
                 .header().keyId(KID).and()
                 .issuer(base).subject(sub).claim("webid", cidUrl).claim("nonce", nonce)
+                .audience().add("halcyon-local").and()
                 .expiration(Date.from(Instant.now().plusSeconds(300)))
                 .signWith(RSA.getPrivate(), Jwts.SIG.RS256)
                 .compact();

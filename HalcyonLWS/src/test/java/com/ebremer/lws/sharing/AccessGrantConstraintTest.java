@@ -36,7 +36,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Pins the access profile's constraints (lws10-core 11.3.5): "A server advertising support for
+ * Pins the access profile's constraints (lws10-odrl-profile §8): "A server advertising support for
  * this profile MUST support the following leftOperand values: client, format, type, purpose,
  * dateTime", and "when multiple constraint objects are present, all of them MUST be satisfied".
  *

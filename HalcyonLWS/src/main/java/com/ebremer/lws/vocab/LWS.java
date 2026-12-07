@@ -151,8 +151,9 @@ public final class LWS {
     public static final String PREFER_LINK_RELATIONS = NS + "PreferLinkRelations";
 
     /**
-     * The access profile this storage advertises on its sharing services: the ODRL-based
-     * profile lws10-core defines for access requests and grants.
+     * The access profile this storage advertises on its sharing services: the ODRL access
+     * profile, which lws10-odrl-profile defines for the access requests and grants of
+     * lws10-access (core's, until w3c/lws-protocol#310). Its URI did not change.
      */
     public static final String ACCESS_PROFILE = NS + "AccessProfile";
 
