@@ -35,7 +35,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Pins the target matcher of an access grant against lws10-core §Targets.
+ * Pins the target matcher of an access grant against lws10-odrl-profile §Targets.
  *
  * <p>A target object carries a {@code type} — {@code lws:DataResource}, {@code lws:Container} or
  * {@code lws:StorageResource} — saying which Storage Resources its {@code value}s select. This

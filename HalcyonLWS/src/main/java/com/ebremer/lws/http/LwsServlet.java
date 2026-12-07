@@ -3289,7 +3289,7 @@ public class LwsServlet extends HttpServlet {
 
     /**
      * The {@code rel="type"} link of a service endpoint whose listing is an LWS container: the
-     * access request and access grant endpoints ("an LWS container", lws10-core) and the
+     * access request and access grant endpoints ("LWS containers", lws10-access §7) and the
      * subscription list. A client tells a container by this link, as on any stored container,
      * not by sniffing the body's {@code type}.
      */
