@@ -31,15 +31,19 @@ import org.slf4j.LoggerFactory;
  *   <li>dereference {@code sub} to its CID (SSRF-guarded, normal TLS);</li>
  *   <li>the CID MUST declare {@code iss} as an {@code lws:OpenIdProvider} service for {@code sub};</li>
  *   <li>OpenID Connect Discovery on {@code iss}, then its JWKS, key pinned to the token's alg;</li>
- *   <li>verify the signature, the {@code iss} claim, and the active ({@code exp}) window.</li>
+ *   <li>verify the signature, the {@code iss} claim, and the active ({@code exp}) window;</li>
+ *   <li>the {@code aud} claim MUST include the client identifier, the {@code azp} claim
+ *       (lws10-authn-openid of 3 December 2026, w3c/lws-protocol#315, after OpenID Connect Core
+ *       §3.1.3.7): the credential is bound to the client that completed the login.</li>
  * </ol>
  *
  * <p>It is <strong>not mine</strong> (returns {@code null}, so the chain moves on) unless the
  * token's {@code sub} is an absolute {@code http(s)} URL; once it is, any failure is a rejection.
  * Trust is established dynamically from the credential, so this verifier — unlike the Keycloak
  * one — accepts tokens from issuers it was never configured with. See {@code PLAN.md}, including
- * §5.3 on audience/replay: this suite defers audience confinement to the relying party, so a bare
- * bearer LWS credential is not audience-bound here.
+ * §5.3 on audience/replay: this suite defers confinement to a <em>storage</em> to the relying party,
+ * so a bare bearer LWS credential is bound to its client but not to the storage it is presented to;
+ * a token exchanged at the authorization server is.
  */
 public final class LwsOidcVerifier implements CredentialVerifier {
 
@@ -156,9 +160,16 @@ public final class LwsOidcVerifier implements CredentialVerifier {
                 throw new InvalidBearerTokenException("invalid_token", "the LWS credential is missing 'exp'");
             }
 
-            String clientId = claims.get("azp", String.class) != null
-                    ? claims.get("azp", String.class)
-                    : claims.get("client_id", String.class);
+            String clientId = clientIdentifier(claims);
+            // lws10-authn-openid (#315): "The aud claim MUST include the client identifier". An ID
+            // Token issued to one client and presented as another's would otherwise satisfy an
+            // acp:client matcher or an access grant's client constraint for a client the agent never
+            // signed in with. A credential naming no client is not bound to one: it matches no client
+            // constraint, and the token endpoint refuses it.
+            if (clientId != null && !audienceIncludes(claims, clientId)) {
+                throw new InvalidBearerTokenException("invalid_token",
+                        "the LWS credential's aud does not include its client identifier (azp)");
+            }
             return new AgentContext(sub, clientId, iss, List.of());
         } catch (CidResolver.CidException e) {
             LOG.debug("rejecting LWS credential for <{}>: {}", sub, e.toString());
@@ -173,6 +184,21 @@ public final class LwsOidcVerifier implements CredentialVerifier {
             LOG.debug("rejecting LWS credential for <{}>: {}", sub, e.toString());
             throw new InvalidBearerTokenException("invalid_token", "the LWS credential could not be verified");
         }
+    }
+
+    /**
+     * The LWS client identifier: {@code azp} ("The ID Token MUST use the azp (authorized party)
+     * claim for the LWS client identifier"), else a {@code client_id} claim, else none.
+     */
+    static String clientIdentifier(Claims claims) {
+        String azp = claims.get("azp", String.class);
+        return azp != null ? azp : claims.get("client_id", String.class);
+    }
+
+    /** Whether {@code aud}, a string or an array, includes {@code value}. */
+    static boolean audienceIncludes(Claims claims, String value) {
+        java.util.Set<String> aud = claims.getAudience();
+        return aud != null && aud.contains(value);
     }
 
     /** An absolute http(s) URL — the shape of a CID URL / issuer. */

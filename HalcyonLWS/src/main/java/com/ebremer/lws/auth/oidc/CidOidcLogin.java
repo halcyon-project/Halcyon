@@ -250,7 +250,7 @@ public final class CidOidcLogin {
         if (idToken == null) {
             throw new CidLoginException("the token response contained no id_token");
         }
-        Claims claims = validateIdToken(idToken, pending.issuer(), pending.cidUrl());
+        Claims claims = validateIdToken(idToken, pending.issuer(), pending.cidUrl(), pending.clientId());
         String nonce = claims.get("nonce", String.class);
         if (nonce == null || !nonce.equals(pending.nonce())) {
             throw new CidLoginException("id_token nonce mismatch (possible replay)");
@@ -281,7 +281,7 @@ public final class CidOidcLogin {
         if (idToken == null) {
             throw new CidLoginException("the refresh response contained no id_token");
         }
-        validateIdToken(idToken, current.issuer(), current.cidUrl());
+        validateIdToken(idToken, current.issuer(), current.cidUrl(), current.clientId());
         // Keycloak rotates the refresh token on use; keep the new one (fall back to the old if absent).
         String refreshToken = tokenResponse.getString("refresh_token", current.refreshToken());
         return new Tokens(current.cidUrl(), idToken, refreshToken, current.issuer(),
@@ -313,9 +313,18 @@ public final class CidOidcLogin {
         }
     }
 
-    /** Validate an ID Token as this login's CID URL credential: signed, JWKS-verified, issuer and expiry
-     *  correct, and asserting the CID URL as {@code sub} or a {@code webid} claim. */
-    private Claims validateIdToken(String idToken, String issuer, String cidUrl) {
+    /**
+     * Validate an ID Token as this login's CID URL credential: signed, JWKS-verified, issuer and expiry
+     * correct, issued to this client, and asserting the CID URL as {@code sub} or a {@code webid} claim.
+     *
+     * <p>Issued to this client is OpenID Connect Core §3.1.3.7: {@code aud} MUST contain the
+     * {@code client_id} the code was exchanged as, and an {@code azp}, if present, SHOULD be it. Both
+     * are enforced, because the token is then presented to storages as an LWS credential whose
+     * client identifier is {@code azp} and whose {@code aud} MUST include it (lws10-authn-openid,
+     * w3c/lws-protocol#315): a token for another client would be refused there, or worse, act as
+     * that client.
+     */
+    private Claims validateIdToken(String idToken, String issuer, String cidUrl, String clientId) {
         PresentedToken parsed = PresentedToken.parse("Bearer " + idToken);
         if (parsed.alg() == null || "none".equalsIgnoreCase(parsed.alg())) {
             throw new CidLoginException("the id_token is not signed");
@@ -332,6 +341,15 @@ public final class CidOidcLogin {
                     .getPayload();
         } catch (JwtException | IllegalArgumentException e) {
             throw new CidLoginException("the id_token did not validate: " + e.getMessage());
+        }
+        java.util.Set<String> aud = claims.getAudience();
+        if (clientId == null || aud == null || !aud.contains(clientId)) {
+            throw new CidLoginException("the id_token was not issued to this client: its aud "
+                    + aud + " does not include " + clientId);
+        }
+        String azp = claims.get("azp", String.class);
+        if (azp != null && !azp.equals(clientId)) {
+            throw new CidLoginException("the id_token's authorized party is " + azp + ", not " + clientId);
         }
         // The OP must assert the typed CID URL — as sub (the LWS credential shape) or a webid claim.
         boolean bound = cidUrl.equals(claims.getSubject())
