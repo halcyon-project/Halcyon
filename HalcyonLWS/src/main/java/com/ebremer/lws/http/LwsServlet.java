@@ -1,9 +1,12 @@
 package com.ebremer.lws.http;
 
-import com.ebremer.lws.acp.AccessMode;
 import com.ebremer.lws.acp.AcpBootstrap;
-import com.ebremer.lws.acp.AcpEngine;
 import com.ebremer.lws.acp.AcrStore;
+import com.ebremer.lws.authz.AccessControl;
+import com.ebremer.lws.authz.AccessEngine;
+import com.ebremer.lws.authz.NewResource;
+import com.ebremer.lws.authz.Operation;
+import com.ebremer.lws.authz.ResourceAttributes;
 import com.ebremer.lws.auth.AgentContext;
 import com.ebremer.lws.auth.BearerTokenValidator;
 import com.ebremer.lws.capability.CapabilityRequest;
@@ -57,6 +60,7 @@ import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -132,7 +136,7 @@ public class LwsServlet extends HttpServlet {
 
     /**
      * How deep a recursive delete will descend. Matches the ancestor walk in
-     * {@code AcpEngine}: a resource nested deeper than this cannot inherit a policy from the
+     * the access engines: a resource nested deeper than this cannot inherit a policy from the
      * storage root anyway, so it could not be authorized even if it were reached.
      */
     private static final int MAX_TREE_DEPTH = 256;
@@ -339,14 +343,19 @@ public class LwsServlet extends HttpServlet {
      * those decisions are specific to this agent — reusing it across requests on a
      * pooled thread would hand one user's answers to another.
      */
-    private record Req(AgentContext agent, AcpEngine acp) {
+    private record Req(AgentContext agent, AccessEngine authz) {
+    }
+
+    /** A fresh engine in the configured policy language: one per request, and per re-check. */
+    private AccessEngine engine() {
+        return AccessControl.configured().engine(store);
     }
 
     @Override
     protected void service(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         try {
             AgentContext agent = auth.authenticate(req);
-            dispatch(new Req(agent, new AcpEngine(store)), req, resp);
+            dispatch(new Req(agent, engine()), req, resp);
         } catch (Problem p) {
             p.writeTo(req, resp);
         } catch (RuntimeException | IOException e) {
@@ -421,7 +430,7 @@ public class LwsServlet extends HttpServlet {
         }
         View v = store.read(() -> {
             LwsResource r = known(rq, t.uri());
-            demandOn(rq, r, AccessMode.READ);
+            demandOn(rq, r, Operation.READ);
             var links = serverLinks(r);
             links.putAll(LinksetStore.read(store, t.uri()));
             return new View(r, links, LinksetStore.etag(store, t.uri()));
@@ -537,7 +546,7 @@ public class LwsServlet extends HttpServlet {
         }
         Outcome out = moves.write(() -> {
             LwsResource r = known(rq, t.uri());
-            demandOn(rq, r, AccessMode.WRITE);
+            demandOn(rq, r, Operation.MODIFY);
             // Compared inside the write transaction, so this is a compare-and-swap.
             Preconditions.evaluate(req, LinksetStore.etag(store, t.uri()));
 
@@ -630,7 +639,7 @@ public class LwsServlet extends HttpServlet {
      * nothing lives. Agent-specific, as every authorized response here is.
      */
     private boolean redirectMoved(Req rq, Target t, HttpServletResponse resp) {
-        String to = moves.redirect(t, uri -> may(rq, uri, AccessMode.READ));
+        String to = moves.redirect(t, uri -> may(rq, uri, Operation.READ));
         if (to == null) {
             return false;
         }
@@ -643,8 +652,9 @@ public class LwsServlet extends HttpServlet {
 
     /** The agent of a request, as {@link MoveHandler} asks about it: the modes it holds, and the refusal. */
     private MoveHandler.Authority authority(Req rq) {
-        return new MoveHandler.Authority(uri -> rq.acp().modes(rq.agent(), uri),
-                (mode, what) -> refusal(rq, mode, what));
+        return new MoveHandler.Authority(uri -> rq.authz().operations(rq.agent(), uri),
+                (container, created) -> rq.authz().allowsCreate(rq.agent(), container, created),
+                (op, what) -> refusal(rq, op, what));
     }
 
     // --- Authorization ------------------------------------------------------
@@ -700,7 +710,7 @@ public class LwsServlet extends HttpServlet {
      * <p>Assumes an ambient transaction.
      */
     private boolean publicHasStanding(Req rq) {
-        return !rq.acp().modes(rq.agent(), cfg.storageRootUri()).isEmpty();
+        return !rq.authz().operations(rq.agent(), cfg.storageRootUri()).isEmpty();
     }
 
     /**
@@ -721,7 +731,7 @@ public class LwsServlet extends HttpServlet {
      */
     private LwsResource known(Req rq, String uri) {
         LwsResource r = registry().find(uri).orElse(null);
-        if (r == null || rq.acp().modes(rq.agent(), uri).isEmpty()) {
+        if (r == null || rq.authz().operations(rq.agent(), uri).isEmpty()) {
             throw hidden(rq);
         }
         return r;
@@ -741,8 +751,8 @@ public class LwsServlet extends HttpServlet {
      *
      * <p>Assumes an ambient transaction.
      */
-    private void demandOn(Req rq, LwsResource r, AccessMode mode) {
-        demand(rq, r.uri(), mode);
+    private void demandOn(Req rq, LwsResource r, Operation op) {
+        demand(rq, r.uri(), op);
     }
 
     /**
@@ -756,25 +766,50 @@ public class LwsServlet extends HttpServlet {
      * transaction is a decision about a state the subsequent write may no longer be operating
      * on.
      */
-    private void demand(Req rq, String uri, AccessMode mode) {
-        refuseUnless(rq, may(rq, uri, mode), mode, "this resource");
+    private void demand(Req rq, String uri, Operation op) {
+        refuseUnless(rq, may(rq, uri, op), op, "this resource");
+    }
+
+    /**
+     * Demand that the agent may create {@code created} directly within {@code container}, a
+     * container it already knows exists. What is created matters: an ODRL create permission on an
+     * asset collection holds only for a resource that satisfies the collection's refinements.
+     *
+     * <p>Assumes an ambient transaction.
+     */
+    private void demandCreate(Req rq, LwsResource container, NewResource created) {
+        refuseUnless(rq, rq.authz().allowsCreate(rq.agent(), container.uri(), created),
+                Operation.CREATE, "this resource");
+    }
+
+    /**
+     * The resource a create request describes, as a policy refining a create sees it: its media
+     * type and its types, the LWS type and those declared with {@code Link: <T>; rel="type"}.
+     */
+    private static NewResource newResource(HttpServletRequest req, boolean container, String mediaType) {
+        Set<String> types = new LinkedHashSet<>();
+        types.add(container ? LWS.Container.getURI() : LWS.DataResource.getURI());
+        types.addAll(LinkHeader.declaredTypes(LinkHeader.parse(req)));
+        String format = container ? ResourceAttributes.CONTAINER_FORMAT
+                : mediaType == null ? null : ResourceAttributes.mediaTypeEssence(mediaType);
+        return new NewResource(format, types);
     }
 
     /** Non-throwing form, for filtering a listing rather than rejecting a request. */
-    private boolean may(Req rq, String uri, AccessMode mode) {
-        return rq.acp().modes(rq.agent(), uri).contains(mode);
+    private boolean may(Req rq, String uri, Operation op) {
+        return rq.authz().allows(rq.agent(), uri, op);
     }
 
-    private void refuseUnless(Req rq, boolean granted, AccessMode mode, String what) {
+    private void refuseUnless(Req rq, boolean granted, Operation op, String what) {
         if (granted) {
             return;
         }
-        throw refusal(rq, mode, what);
+        throw refusal(rq, op, what);
     }
 
-    /** The refusal of {@code mode}: a challenge for an anonymous agent, 403 for one we know. */
-    private Problem refusal(Req rq, AccessMode mode, String what) {
-        String verb = mode.name().toLowerCase(Locale.ROOT);
+    /** The refusal of {@code op}: a challenge for an anonymous agent, 403 for one we know. */
+    private Problem refusal(Req rq, Operation op, String what) {
+        String verb = op.verb();
         if (!rq.agent().isAuthenticated()) {
             return auth.unauthenticated("authentication is required to " + verb + " " + what);
         }
@@ -868,7 +903,7 @@ public class LwsServlet extends HttpServlet {
             // distinguishable from one that is not there, and Read is demanded only once the
             // agent has been shown to be entitled to know it exists at all.
             LwsResource r = known(rq, t.uri());
-            demandOn(rq, r, AccessMode.READ);
+            demandOn(rq, r, Operation.READ);
             if (!r.isContainer()) {
                 return new View(r, r.etag(), 0, List.of(), -1, null, null, null);
             }
@@ -963,7 +998,7 @@ public class LwsServlet extends HttpServlet {
         }
         Src src = store.read(() -> {
             LwsResource r = known(rq, target);
-            demandOn(rq, r, AccessMode.READ);
+            demandOn(rq, r, Operation.READ);
             if (r.isContainer() || r.storageKey() == null) {
                 throw Problem.badRequest("the identified resource has no content");
             }
@@ -1012,7 +1047,7 @@ public class LwsServlet extends HttpServlet {
         }
         Src src = store.read(() -> {
             LwsResource r = known(rq, t.uri());
-            demandOn(rq, r, AccessMode.READ);
+            demandOn(rq, r, Operation.READ);
             if (r.isContainer() || r.storageKey() == null) {
                 // claims() already excluded containers; a data resource always has content.
                 throw Problem.badRequest("this resource has no content to query");
@@ -1057,7 +1092,7 @@ public class LwsServlet extends HttpServlet {
         }
         List<ResourceRegistry.ChildRef> visible = new ArrayList<>();
         for (ResourceRegistry.ChildRef ref : members) {
-            if (may(rq, ref.uri(), AccessMode.READ)) {
+            if (may(rq, ref.uri(), Operation.READ)) {
                 visible.add(ref);
             }
         }
@@ -1093,7 +1128,7 @@ public class LwsServlet extends HttpServlet {
             List<ResourceRegistry.ChildRef> members, Cursor cursor) {
         List<ResourceRegistry.ChildRef> visible = new ArrayList<>();
         for (ResourceRegistry.ChildRef ref : members) {
-            if (may(rq, ref.uri(), AccessMode.READ)) {
+            if (may(rq, ref.uri(), Operation.READ)) {
                 visible.add(ref);
             }
         }
@@ -1147,7 +1182,7 @@ public class LwsServlet extends HttpServlet {
         long lastEmittedSeq = -1;
         Long next = null;
         for (int i = start; i < members.size(); i++) {
-            if (!may(rq, members.get(i).uri(), AccessMode.READ)) {
+            if (!may(rq, members.get(i).uri(), Operation.READ)) {
                 continue;
             }
             if (items.size() < PAGE_SIZE) {
@@ -1166,7 +1201,7 @@ public class LwsServlet extends HttpServlet {
             long prevCursor = -1L;   // default: the previous page is the first page
             int seen = 0;
             for (int j = start - 1; j >= 0; j--) {
-                if (!may(rq, members.get(j).uri(), AccessMode.READ)) {
+                if (!may(rq, members.get(j).uri(), Operation.READ)) {
                     continue;
                 }
                 if (++seen == PAGE_SIZE + 1) {
@@ -1567,7 +1602,7 @@ public class LwsServlet extends HttpServlet {
         View v = store.read(() -> {
             // Control is demanded, but only of an agent already entitled to know the
             // resource exists. One that holds nothing on it is told nothing about it.
-            demandOn(rq, known(rq, t.uri()), AccessMode.CONTROL);
+            demandOn(rq, known(rq, t.uri()), Operation.CONTROL);
             Model m = AcrStore.read(store, t.uri());
             return new View(m, AcrStore.etag(m));
         });
@@ -1625,7 +1660,7 @@ public class LwsServlet extends HttpServlet {
         }
 
         String etag = store.write(() -> {
-            demandOn(rq, known(rq, t.uri()), AccessMode.CONTROL);
+            demandOn(rq, known(rq, t.uri()), Operation.CONTROL);
 
             // Read and compared inside the write transaction, which TDB2 serializes to a single
             // writer — so this is a genuine compare-and-swap and not a check the other editor can
@@ -1690,13 +1725,14 @@ public class LwsServlet extends HttpServlet {
         // uploads a gigabyte. It is NOT the authorization of record — see the re-check below.
         //
         // Authorized against the CONTAINER, not the resource being made: that does not exist yet
-        // and has no policy of its own. Append, not Write — adding to a container must not imply
+        // and has no policy of its own. Create, not modify — adding to a container must not imply
         // the right to modify or destroy what is already in it. And known() admits an agent
-        // holding Append but not Read, which is the inbox pattern, and exactly what this endpoint
-        // exists to serve.
+        // that may create but not read, which is the inbox pattern, and exactly what this endpoint
+        // exists to serve. Whether THIS resource may be created there — a policy may refine a
+        // create by its media type or its types — is settled with the re-check, once it is known.
         LwsResource parent = store.read(() -> {
             LwsResource c = known(rq, t.uri());
-            demandOn(rq, c, AccessMode.APPEND);
+            demandOn(rq, c, Operation.CREATE);
             return c;
         });
         if (!parent.isContainer()) {
@@ -1718,7 +1754,8 @@ public class LwsServlet extends HttpServlet {
         if (mirror != null) {
             created = createMirror(rq, parent, makeContainer, slug, cidUrl, req);
         } else if (makeContainer) {
-            created = store.write(() -> commitCreation(rq, parent, slug, cidUrl, true, null));
+            NewResource made = newResource(req, true, null);
+            created = store.write(() -> commitCreation(rq, parent, slug, cidUrl, made, null));
         } else {
             // Extension from the slug, else from the media type. Without this fallback a
             // whole-slide image POSTed as image/tiff with no Slug had no extension for the reader
@@ -1738,12 +1775,13 @@ public class LwsServlet extends HttpServlet {
             // This is also where the request spends nearly all of its time — seconds for a
             // document, minutes for a whole-slide image — which is what makes the re-check
             // inside the transaction below necessary rather than fussy.
+            NewResource made = newResource(req, false, mediaType);
             ContentStore.Written w = content.write(req.getInputStream(), ext);
             final String mt = mediaType;
             verifyUpload(req, w, ext);
             try {
                 created = store.write(() ->
-                        commitCreation(rq, parent, slug, cidUrl, false, new Content(w, mt, ext)));
+                        commitCreation(rq, parent, slug, cidUrl, made, new Content(w, mt, ext)));
             } catch (RuntimeException e) {
                 // Refused, or the store rejected it. The upload is discarded rather than left
                 // behind as an unreferenced blob.
@@ -1793,8 +1831,8 @@ public class LwsServlet extends HttpServlet {
      *       tag.</li>
      * </ol>
      *
-     * <p>The re-check uses a <strong>fresh</strong> {@link AcpEngine}. This is the trap, and it is
-     * silent: {@code rq.acp()} memoises its decisions for the life of the request, so calling
+     * <p>The re-check uses a <strong>fresh</strong> {@link AccessEngine}. This is the trap, and it is
+     * silent: {@code rq.authz()} memoises its decisions for the life of the request, so calling
      * {@code demandOn(rq, …)} here would hit the memo and cheerfully hand back the answer it
      * computed before the upload even started. A re-check against a cache of the thing being
      * re-checked is not a re-check.
@@ -1859,10 +1897,11 @@ public class LwsServlet extends HttpServlet {
     }
 
     private LwsResource commitCreation(Req rq, LwsResource parent, String slug, String cidUrl,
-            boolean makeContainer, Content content) {
+            NewResource made, Content content) {
+        boolean makeContainer = content == null;
         ResourceRegistry reg = registry();
-        Req now = new Req(rq.agent(), new AcpEngine(store));
-        demandOn(now, known(now, parent.uri()), AccessMode.APPEND);
+        Req now = new Req(rq.agent(), engine());
+        demandCreate(now, known(now, parent.uri()), made);
 
         String uri = naming.mint(parent.uri(), slug, makeContainer, reg::exists);
         Instant when = Instant.now();
@@ -1971,7 +2010,8 @@ public class LwsServlet extends HttpServlet {
         if (makeContainer) {
             mirror.mkdirs(key);
             return store.write(() ->
-                    commitMirrorCreate(rq, parent.uri(), uri, key, cidUrl, true, null, null, null));
+                    commitMirrorCreate(rq, parent.uri(), uri, key, cidUrl, newResource(req, true, null),
+                            null, null, null));
         }
 
         String ext = extOfPath(key);
@@ -1991,7 +2031,8 @@ public class LwsServlet extends HttpServlet {
             ContentStore.Written w = staged.written();
             verifyUpload(req, w, fext);
             LwsResource created = store.write(() ->
-                    commitMirrorCreate(rq, parent.uri(), uri, key, cidUrl, false, w, mt, fext));
+                    commitMirrorCreate(rq, parent.uri(), uri, key, cidUrl, newResource(req, false, mt),
+                            w, mt, fext));
             staged.publish();
             LwsMetadataScanner.enrichAsync(store, cfg, content, created);
             return created;
@@ -1999,10 +2040,11 @@ public class LwsServlet extends HttpServlet {
     }
 
     private LwsResource commitMirrorCreate(Req rq, String parentUri, String uri, String key,
-            String cidUrl, boolean makeContainer, ContentStore.Written w, String mediaType, String ext) {
+            String cidUrl, NewResource made, ContentStore.Written w, String mediaType, String ext) {
+        boolean makeContainer = w == null;
         ResourceRegistry reg = registry();
-        Req now = new Req(rq.agent(), new AcpEngine(store));
-        demandOn(now, known(now, parentUri), AccessMode.APPEND);
+        Req now = new Req(rq.agent(), engine());
+        demandCreate(now, known(now, parentUri), made);
         if (reg.exists(uri)) {
             // A concurrent create took the name between mint and here; the just-written blob is
             // discarded by the caller. Rare, and never a silent overwrite.
@@ -2050,9 +2092,9 @@ public class LwsServlet extends HttpServlet {
         // Cheap pre-auth so a stranger is turned away before uploading; the real check is in the txn.
         store.read(() -> {
             if (existing != null) {
-                demandOn(rq, existing, AccessMode.WRITE);
+                demandOn(rq, existing, Operation.MODIFY);
             } else {
-                demandOn(rq, known(rq, nearestExistingAncestor(registry(), uri)), AccessMode.APPEND);
+                demandOn(rq, known(rq, nearestExistingAncestor(registry(), uri)), Operation.CREATE);
             }
             return null;
         });
@@ -2107,12 +2149,12 @@ public class LwsServlet extends HttpServlet {
     private PutOutcome commitMirrorPut(Req rq, String uri, String key, HttpServletRequest req,
             String mt, String ext, ContentStore.Written w, Map<String, List<String>> setLinks) {
         ResourceRegistry reg = registry();
-        Req now = new Req(rq.agent(), new AcpEngine(store));
+        Req now = new Req(rq.agent(), engine());
         LwsResource cur = reg.find(uri).orElse(null);
         Instant when = Instant.now();
 
         if (cur != null) {
-            demandOn(now, cur, AccessMode.WRITE);
+            demandOn(now, cur, Operation.MODIFY);
             Preconditions.evaluate(req, cur.etag(), cur.modified());
             LwsResource r = new LwsResource(uri, ResourceType.DATA_RESOURCE, cur.extraTypes(), mt,
                     w.size(), when, ResourceRegistry.dataEtag(w.sha256(), mt, w.size()), key, ext,
@@ -2127,7 +2169,7 @@ public class LwsServlet extends HttpServlet {
 
         String cidUrl = rq.agent().cidUrl();
         String parentUri = ensureContainerChain(now, reg, uri, cidUrl);
-        demandOn(now, known(now, parentUri), AccessMode.APPEND);
+        demandCreate(now, known(now, parentUri), newResource(req, false, mt));
         // After authorization, as RFC 9110 §13.2.1 orders it (a throw rolls back the chain above).
         // Nothing is here yet, so an If-Match — which names a representation that would have to
         // exist — is false, and If-None-Match: * is exactly the create this is.
@@ -2168,7 +2210,7 @@ public class LwsServlet extends HttpServlet {
 
     /**
      * Ensure every container above {@code resourceUri} exists, creating the missing ones top-down
-     * (each an Append on its parent, each inheriting the parent's ACP). Returns the resource's
+     * (each a create in its parent, each inheriting the parent's policy). Returns the resource's
      * immediate parent URI. Assumes an ambient write transaction.
      */
     private String ensureContainerChain(Req now, ResourceRegistry reg, String resourceUri, String cidUrl) {
@@ -2185,7 +2227,7 @@ public class LwsServlet extends HttpServlet {
             }
             String childUri = cur + seg + "/";
             if (!reg.exists(childUri)) {
-                demandOn(now, known(now, cur), AccessMode.APPEND);
+                demandCreate(now, known(now, cur), ResourceAttributes.newContainer());
                 String key = keyForUri(childUri);
                 try {
                     mirror.mkdirs(key);
@@ -2291,7 +2333,7 @@ public class LwsServlet extends HttpServlet {
         // The authorization of record is the one inside the write transaction below.
         LwsResource existing = store.read(() -> {
             LwsResource r = known(rq, t.uri());
-            demandOn(rq, r, AccessMode.WRITE);
+            demandOn(rq, r, Operation.MODIFY);
             return r;
         });
         if (existing.isContainer()) {
@@ -2328,11 +2370,11 @@ public class LwsServlet extends HttpServlet {
                 ResourceRegistry reg = registry();
 
                 // Re-authorize, with a FRESH engine. The upload above may have taken minutes,
-                // and rq.acp() memoised its answer before it began — asking it again would only
+                // and rq.authz() memoised its answer before it began — asking it again would only
                 // replay the stale decision. See commitCreation() for the full note.
-                Req now = new Req(rq.agent(), new AcpEngine(store));
+                Req now = new Req(rq.agent(), engine());
                 LwsResource cur = known(now, t.uri());
-                demandOn(now, cur, AccessMode.WRITE);
+                demandOn(now, cur, Operation.MODIFY);
 
                 // Inside the write transaction, so this is a genuine compare-and-swap
                 // rather than a check something else can invalidate before we act.
@@ -2406,7 +2448,7 @@ public class LwsServlet extends HttpServlet {
 
         LwsResource base = store.read(() -> {
             LwsResource r = known(rq, t.uri());
-            demandOn(rq, r, AccessMode.WRITE);
+            demandOn(rq, r, Operation.MODIFY);
             return r;
         });
         if (base.isContainer()) {
@@ -2464,11 +2506,11 @@ public class LwsServlet extends HttpServlet {
             res = store.write(() -> {
                 ResourceRegistry reg = registry();
 
-                // Fresh engine: rq.acp() memoised its answer before the patch was prepared, so
+                // Fresh engine: rq.authz() memoised its answer before the patch was prepared, so
                 // asking it again would only replay it. See commitCreation() for the full note.
-                Req now = new Req(rq.agent(), new AcpEngine(store));
+                Req now = new Req(rq.agent(), engine());
                 LwsResource cur = known(now, t.uri());
-                demandOn(now, cur, AccessMode.WRITE);
+                demandOn(now, cur, Operation.MODIFY);
 
                 // The client's compare-and-swap, evaluated under the single writer.
                 Preconditions.evaluate(req, cur.etag(), cur.modified());
@@ -2708,15 +2750,14 @@ public class LwsServlet extends HttpServlet {
             ResourceRegistry reg = registry();
             LwsResource r = known(rq, t.uri());
 
-            // Removal mutates the parent's items as well as the resource itself, so both
-            // must permit it. Checking only the resource would let an agent with Write on
-            // a member but no rights over its container silently rewrite that container's
-            // listing. The parent is not hidden from the agent: it was handed to it in the
-            // rel="up" link of the child it can already see.
-            demandOn(rq, r, AccessMode.WRITE);
-            if (r.parent() != null) {
-                demand(rq, r.parent(), AccessMode.APPEND);
-            }
+            // The delete operation, as the configured policy language defines it. ODRL names it:
+            // odrl:delete on the resource. ACP has no delete mode, and its engine reads it as Write
+            // on the resource AND Append on its container: removal mutates the container's items
+            // as well as the resource itself, so both must permit it, or an agent with Write on a
+            // member but no rights over its container could silently rewrite that container's
+            // listing. (The container is not hidden from the agent: it was handed to it in the
+            // rel="up" link of the child it can already see.)
+            demandOn(rq, r, Operation.DELETE);
 
             // The subtree walk comes BEFORE the precondition, and the order is the whole point.
             //
@@ -2750,14 +2791,14 @@ public class LwsServlet extends HttpServlet {
             // the container would destroy that child regardless. This loop is the whole
             // point of collecting the subtree before touching it.
             for (LwsResource node : tree) {
-                if (node.uri().equals(r.uri()) || may(rq, node.uri(), AccessMode.WRITE)) {
+                if (node.uri().equals(r.uri()) || may(rq, node.uri(), Operation.DELETE)) {
                     continue;
                 }
                 // Deliberately does not name the offending resource. An agent forbidden to
                 // write it may well be forbidden to read it too, and naming it here would
                 // disclose a URI they were never entitled to learn. That the delete is
                 // refused is the minimum the refusal can say.
-                refuseUnless(rq, false, AccessMode.WRITE,
+                refuseUnless(rq, false, Operation.DELETE,
                         "something this container holds, so the container cannot be deleted");
             }
 
@@ -2829,7 +2870,7 @@ public class LwsServlet extends HttpServlet {
             boolean grant) throws IOException {
         JsonObject doc = readSharingDocument(req);
         String uri = grant
-                ? sharing.createGrant(rq.agent(), rq.acp(), doc)
+                ? sharing.createGrant(rq.agent(), rq.authz(), doc)
                 : sharing.createRequest(rq.agent(), doc);
         resp.setStatus(HttpServletResponse.SC_CREATED);
         resp.setHeader("Location", uri);
@@ -2863,7 +2904,7 @@ public class LwsServlet extends HttpServlet {
                     + (grant ? "grants" : "requests"));
         }
         List<LwsJson.Item> items = store.read(() -> {
-            boolean controller = sharing.isController(rq.agent(), rq.acp());
+            boolean controller = sharing.isController(rq.agent(), rq.authz());
             List<LwsJson.Item> out = new ArrayList<>();
             for (var ref : sharing.visible(rq.agent(), grant, controller)) {
                 out.add(new LwsJson.Item(t.uri() + "/" + ref.id(),
@@ -2884,7 +2925,7 @@ public class LwsServlet extends HttpServlet {
     private void getSharing(Req rq, Target t, HttpServletRequest req, HttpServletResponse resp,
             boolean body, boolean grant) throws IOException {
         JsonObject doc = store.read(() -> {
-            boolean controller = sharing.isController(rq.agent(), rq.acp());
+            boolean controller = sharing.isController(rq.agent(), rq.authz());
             if (!sharing.maySee(rq.agent(), grant, t.subId(), controller)) {
                 throw hidden(rq);
             }
@@ -2897,7 +2938,7 @@ public class LwsServlet extends HttpServlet {
     /** Cancel a request or revoke a grant. The creator or a controller may; revoking removes the ACP. */
     private void deleteSharing(Req rq, Target t, HttpServletResponse resp, boolean grant) {
         store.write(() -> {
-            boolean controller = sharing.isController(rq.agent(), rq.acp());
+            boolean controller = sharing.isController(rq.agent(), rq.authz());
             // Gate on visibility first, so a stranger cannot tell a live id from a dead one.
             if (!sharing.maySee(rq.agent(), grant, t.subId(), controller)) {
                 throw hidden(rq);
@@ -3118,7 +3159,7 @@ public class LwsServlet extends HttpServlet {
             throw Problem.badRequest("could not parse the subscription");
         }
 
-        String uri = notify.subscribe(rq.agent(), rq.acp(), body);
+        String uri = notify.subscribe(rq.agent(), rq.authz(), body);
         String id = uri.substring(uri.lastIndexOf('/') + 1);
         JsonObject created = store.read(() -> notify.describe(id));
         resp.setStatus(HttpServletResponse.SC_OK);
@@ -3146,7 +3187,7 @@ public class LwsServlet extends HttpServlet {
             throws IOException {
         // Sorted (TreeSet), and filtered to what this agent may see — computed inside the read
         // transaction that SearchService opens.
-        List<String> all = new SearchService(store, cfg, rq.agent(), rq.acp()).types();
+        List<String> all = new SearchService(store, cfg, rq.agent(), rq.authz()).types();
 
         String base = cfg.typeIndexUri();
         Cursor cursor = Cursor.decode(req.getParameter("cursor"), base, TYPE_INDEX_CURSOR);
@@ -3200,7 +3241,7 @@ public class LwsServlet extends HttpServlet {
         String fp = q.fingerprint();
         Cursor cursor = Cursor.decode(req.getParameter("cursor"), cfg.typeSearchUri(), fp);
 
-        SearchService svc = new SearchService(store, cfg, rq.agent(), rq.acp());
+        SearchService svc = new SearchService(store, cfg, rq.agent(), rq.authz());
         SearchService.Page page = svc.search(q, cursor);
 
         // Page URIs are opaque and travel only in Link headers, never in the body. Each carries

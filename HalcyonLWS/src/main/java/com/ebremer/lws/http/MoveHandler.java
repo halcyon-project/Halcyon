@@ -1,7 +1,9 @@
 package com.ebremer.lws.http;
 
-import com.ebremer.lws.acp.AccessMode;
 import com.ebremer.lws.acp.AcrStore;
+import com.ebremer.lws.authz.NewResource;
+import com.ebremer.lws.authz.Operation;
+import com.ebremer.lws.authz.ResourceAttributes;
 import com.ebremer.lws.capability.CapabilityDescriptor;
 import com.ebremer.lws.config.LwsStorageConfig;
 import com.ebremer.lws.notify.Notifications;
@@ -29,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -211,19 +214,22 @@ public final class MoveHandler {
     /**
      * The requesting agent, as the servlet authorizes it.
      *
-     * @param modes   the modes the agent holds on a URI, judged in the ambient transaction
-     * @param refusal the refusal for a mode the agent lacks: 401 with a challenge for an anonymous
-     *                agent, 403 otherwise, exactly as every other operation refuses
+     * @param operations the operations the agent may perform on a URI, judged in the ambient
+     *                   transaction
+     * @param mayCreate  whether the agent may create a given resource directly within a container
+     * @param refusal    the refusal for an operation the agent may not perform: 401 with a challenge
+     *                   for an anonymous agent, 403 otherwise, exactly as every other operation refuses
      */
-    public record Authority(Function<String, Set<AccessMode>> modes,
-            BiFunction<AccessMode, String, Problem> refusal) {
+    public record Authority(Function<String, Set<Operation>> operations,
+            BiPredicate<String, NewResource> mayCreate,
+            BiFunction<Operation, String, Problem> refusal) {
 
-        boolean may(String uri, AccessMode mode) {
-            return modes.apply(uri).contains(mode);
+        boolean may(String uri, Operation op) {
+            return operations.apply(uri).contains(op);
         }
 
         boolean knows(String uri) {
-            return !modes.apply(uri).isEmpty();
+            return !operations.apply(uri).isEmpty();
         }
     }
 
@@ -515,27 +521,27 @@ public final class MoveHandler {
      * The authorization a move needs: "both to perform the delete resource operation on the resource
      * being moved and to perform the create resource operation in the destination container", and
      * for a container "the authorization required to delete it recursively", evaluated for the whole
-     * subtree before anything changes. Delete here is what {@code DELETE} demands — {@code Write} on
-     * the resource and {@code Append} on the container whose {@code items} it leaves — and create is
-     * what {@code POST} demands of the container it is made in, {@code Append}.
+     * subtree before anything changes. Delete here is what {@code DELETE} demands — the delete
+     * operation on the resource, which in ACP is {@code Write} on it and {@code Append} on the
+     * container whose {@code items} it leaves — and create is what {@code POST} demands of the
+     * container it is made in, for the resource as it is: a policy that refines a create by media type
+     * or type admits a moved resource exactly when it would admit the same resource created there.
      */
-    private static void authorize(LwsResource r, List<LwsResource> tree, String dest, Authority authz) {
-        if (!authz.may(r.uri(), AccessMode.WRITE)) {
-            throw authz.refusal().apply(AccessMode.WRITE, "this resource");
-        }
-        if (!authz.may(r.parent(), AccessMode.APPEND)) {
-            throw authz.refusal().apply(AccessMode.APPEND,
-                    "the container this resource is in, so it cannot be moved out of it");
+    private void authorize(LwsResource r, List<LwsResource> tree, String dest, Authority authz) {
+        if (!authz.may(r.uri(), Operation.DELETE)) {
+            throw authz.refusal().apply(Operation.DELETE,
+                    "this resource, so it cannot be moved out of the container it is in");
         }
         for (LwsResource node : tree) {
-            if (!node.uri().equals(r.uri()) && !authz.may(node.uri(), AccessMode.WRITE)) {
+            if (!node.uri().equals(r.uri()) && !authz.may(node.uri(), Operation.DELETE)) {
                 // Not named, as DELETE does not name it: the agent may not be entitled to know it.
-                throw authz.refusal().apply(AccessMode.WRITE,
+                throw authz.refusal().apply(Operation.DELETE,
                         "something this container holds, so the container cannot be moved");
             }
         }
-        if (!authz.may(dest, AccessMode.APPEND)) {
-            throw authz.refusal().apply(AccessMode.APPEND, "the destination container");
+        NewResource moved = ResourceAttributes.asNew(store, r.uri());
+        if (!authz.mayCreate().test(dest, moved)) {
+            throw authz.refusal().apply(Operation.CREATE, "the destination container");
         }
     }
 

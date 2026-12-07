@@ -1,4 +1,4 @@
-package com.ebremer.lws.acp;
+package com.ebremer.lws.authz;
 
 import com.ebremer.lws.auth.AgentContext;
 import com.ebremer.lws.vocab.LWSX;
@@ -7,8 +7,9 @@ import org.apache.jena.graph.Triple;
 import org.apache.jena.permissions.SecurityEvaluator;
 
 /**
- * Bridges ACP to Halcyon's {@code jena-permissions} fork, so that queries over the
- * store are authorization-filtered by construction.
+ * Bridges the storage's {@link AccessEngine} — ACP or ODRL, whichever is configured — to
+ * Halcyon's {@code jena-permissions} fork, so that queries over the store are
+ * authorization-filtered by construction.
  *
  * <p>This is what makes the Type Index and Type Search services correct rather than
  * merely careful. Their spec is emphatic — unauthorized entries "MUST be omitted
@@ -18,7 +19,7 @@ import org.apache.jena.permissions.SecurityEvaluator;
  * query engine, not for every call site to remember to filter afterwards.
  *
  * <p>It works because a resource's named graph <em>is</em> its URI, so the
- * {@code graphIRI} this receives is exactly the resource ACP reasons about.
+ * {@code graphIRI} this receives is exactly the resource the policy reasons about.
  *
  * <p><strong>Reads only. Every write action is denied.</strong> Not an oversight —
  * the graph-level contract cannot express LWS's write rules. Creating a resource is
@@ -39,12 +40,12 @@ import org.apache.jena.permissions.SecurityEvaluator;
  * serve one user's ALLOW to another. The evaluator carries its agent, and is built
  * fresh for each request.
  */
-public final class AcpSecurityEvaluator implements SecurityEvaluator {
+public final class LwsSecurityEvaluator implements SecurityEvaluator {
 
     private final AgentContext agent;
-    private final AcpEngine engine;
+    private final AccessEngine engine;
 
-    public AcpSecurityEvaluator(AgentContext agent, AcpEngine engine) {
+    public LwsSecurityEvaluator(AgentContext agent, AccessEngine engine) {
         this.agent = agent;
         this.engine = engine;
     }
@@ -62,12 +63,10 @@ public final class AcpSecurityEvaluator implements SecurityEvaluator {
 
         // The internal graphs are not resources and are never readable through this
         // view. Exposing them would hand a client the ACLs and the storage keys.
-        if (LWSX.SYSTEM_GRAPH.equals(uri)
-                || LWSX.ACP_GRAPH.equals(uri)
-                || LWSX.SUBSCRIPTION_GRAPH.equals(uri)) {
+        if (LWSX.INTERNAL_GRAPHS.contains(uri)) {
             return false;
         }
-        return engine.allows(agent, uri, AccessMode.READ);
+        return engine.allows(agent, uri, Operation.READ);
     }
 
     /**

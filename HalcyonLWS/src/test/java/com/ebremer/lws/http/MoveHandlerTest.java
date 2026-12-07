@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ebremer.lws.acp.AccessMode;
+import com.ebremer.lws.authz.Operation;
 import com.ebremer.lws.acp.AcpEngine;
 import com.ebremer.lws.auth.AgentContext;
 import com.ebremer.lws.capability.CapabilityDescriptor;
@@ -412,16 +413,18 @@ class MoveHandlerTest {
 
     /** An agent that may do anything: what is being tested is not authorization. */
     private static MoveHandler.Authority all(String cidUrl) {
-        return new MoveHandler.Authority(uri -> EnumSet.allOf(AccessMode.class),
-                (mode, what) -> Problem.forbidden(what));
+        return new MoveHandler.Authority(uri -> EnumSet.allOf(Operation.class),
+                (container, created) -> true,
+                (op, what) -> Problem.forbidden(what));
     }
 
     /** The agent as the ACP engine judges it, refused as the servlet refuses. */
     private MoveHandler.Authority acp(String cidUrl) {
         AgentContext agent = new AgentContext(cidUrl, null, null, List.of());
         AcpEngine engine = new AcpEngine(store);
-        return new MoveHandler.Authority(uri -> engine.modes(agent, uri),
-                (mode, what) -> agent.isAuthenticated() ? Problem.forbidden("may not " + what)
+        return new MoveHandler.Authority(uri -> engine.operations(agent, uri),
+                (container, created) -> engine.allowsCreate(agent, container, created),
+                (op, what) -> agent.isAuthenticated() ? Problem.forbidden("may not " + what)
                         : Problem.unauthorized("authenticate to " + what));
     }
 

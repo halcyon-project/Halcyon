@@ -29,7 +29,7 @@ import org.apache.jena.rdf.model.Statement;
  * <p>Get-or-create is atomic. The value is read first in a read transaction; if absent, a write
  * transaction re-checks and then generates, so TDB2's single writer prevents two callers — the two
  * storages initialise at once — from both minting one. Everything lives in {@code urn:lws:keys},
- * which {@code AcpSecuredDatasetGraph} hides unconditionally: this graph holds a private key.
+ * which {@code LwsSecuredDatasetGraph} hides unconditionally: this graph holds a private key.
  *
  * <p>Callers cache the result and never read it per request. In particular this must be primed at
  * startup, outside any request transaction, because the write transaction a first-time generation

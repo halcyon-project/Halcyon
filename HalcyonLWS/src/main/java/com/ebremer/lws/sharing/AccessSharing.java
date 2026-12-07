@@ -1,7 +1,10 @@
 package com.ebremer.lws.sharing;
 
 import com.ebremer.lws.acp.AccessMode;
-import com.ebremer.lws.acp.AcpEngine;
+import com.ebremer.lws.authz.AccessControl;
+import com.ebremer.lws.authz.AccessEngine;
+import com.ebremer.lws.authz.Operation;
+import com.ebremer.lws.authz.ResourceAttributes;
 import com.ebremer.lws.auth.AgentContext;
 import com.ebremer.lws.config.LwsStorageConfig;
 import com.ebremer.lws.http.Problem;
@@ -156,9 +159,9 @@ public final class AccessSharing {
     }
 
     /** True iff the agent controls the whole storage — the "storage controller" the spec names. */
-    public boolean isController(AgentContext agent, AcpEngine acp) {
+    public boolean isController(AgentContext agent, AccessEngine authz) {
         return agent.isAuthenticated()
-                && acp.allows(agent, cfg.storageRootUri(), AccessMode.CONTROL);
+                && authz.allows(agent, cfg.storageRootUri(), Operation.CONTROL);
     }
 
     // --- Access requests ----------------------------------------------------
@@ -192,7 +195,7 @@ public final class AccessSharing {
      * do so — which is no new capability, since a controller can already write those ACRs; the
      * grant is a convenience and a record. Returns the grant's URI.
      */
-    public String createGrant(AgentContext agent, AcpEngine acp, JsonObject doc) {
+    public String createGrant(AgentContext agent, AccessEngine authz, JsonObject doc) {
         if (!agent.isAuthenticated()) {
             throw Problem.forbidden("an access grant must be made by an authenticated agent");
         }
@@ -207,7 +210,7 @@ public final class AccessSharing {
             ResourceRegistry reg = new ResourceRegistry(store, cfg);
             for (Policy p : policies) {
                 for (String target : p.targets()) {
-                    if (!acp.allows(agent, target, AccessMode.CONTROL)) {
+                    if (!authz.allows(agent, target, Operation.CONTROL)) {
                         throw Problem.forbidden("only an agent with Control over " + target
                                 + " may grant access to it");
                     }
@@ -221,12 +224,12 @@ public final class AccessSharing {
             Model acpModel = store.acp();
             Model g = graph();
             // Re-authorize inside the write, against a fresh engine (the pre-check memoised).
-            AcpEngine now = new AcpEngine(store);
+            AccessEngine now = AccessControl.configured().engine(store);
             List<String> installed = new ArrayList<>();
             int n = 0;
             for (Policy p : policies) {
                 for (String target : p.targets()) {
-                    if (!now.allows(agent, target, AccessMode.CONTROL)) {
+                    if (!now.allows(agent, target, Operation.CONTROL)) {
                         throw Problem.forbidden("only an agent with Control over " + target
                                 + " may grant access to it");
                     }
@@ -681,7 +684,7 @@ public final class AccessSharing {
             }
             String s = ((jakarta.json.JsonString) v).getString().trim();
             if (left.equals("format")) {
-                out.add(com.ebremer.lws.acp.AcpEngine.mediaTypeEssence(s));
+                out.add(ResourceAttributes.mediaTypeEssence(s));
             } else if (!isAbsoluteUri(s)) {
                 throw Problem.badRequest("a " + left + " constraint's values are URIs");
             } else {

@@ -1,7 +1,8 @@
 package com.ebremer.lws.notify;
 
-import com.ebremer.lws.acp.AccessMode;
-import com.ebremer.lws.acp.AcpEngine;
+import com.ebremer.lws.authz.AccessControl;
+import com.ebremer.lws.authz.AccessEngine;
+import com.ebremer.lws.authz.Operation;
 import com.ebremer.lws.auth.oidc.LwsOidcSettings;
 import com.ebremer.lws.auth.oidc.SsrfGuard;
 import com.ebremer.lws.auth.AgentContext;
@@ -128,7 +129,7 @@ public final class Notifications {
     }
 
     /** Create a webhook subscription. Returns its URI. */
-    public String subscribe(AgentContext agent, AcpEngine acp, JsonObject body) {
+    public String subscribe(AgentContext agent, AccessEngine authz, JsonObject body) {
         if (!agent.isAuthenticated()) {
             throw Problem.forbidden("a subscription must be made by an authenticated agent");
         }
@@ -169,12 +170,12 @@ public final class Notifications {
         // a subscriber is entitled to know its subscription would be useless.
         //
         // The same refusal is given for a topic the agent may not read and for one that does
-        // not exist -- acp.allows() is false for both -- so this cannot be used to probe which
+        // not exist -- authz.allows() is false for both -- so this cannot be used to probe which
         // resources are there. The wording stays neutral for the same reason: "may not
         // subscribe to", not "may not read the topic", which would imply the topic is real.
         store.read(() -> {
             for (String t : topics) {
-                if (!acp.allows(agent, t, AccessMode.READ)) {
+                if (!authz.allows(agent, t, Operation.READ)) {
                     throw Problem.forbidden("the agent may not subscribe to " + t);
                 }
             }
@@ -533,14 +534,14 @@ public final class Notifications {
             // One engine per subscriber: its memo caches a decision by resource URI, and that answer
             // is only valid for a single agent — a shared engine would leak one subscriber's ALLOW to
             // the next. Reused across this subscriber's changes.
-            AcpEngine acp = new AcpEngine(store);
+            AccessEngine authz = AccessControl.configured().engine(store);
             List<JsonObject> activities = new ArrayList<>();
             for (Change c : changes) {
                 if (!covered(topics, c.resourceUri())
                         && (c.origin() == null || !coveredContainer(topics, c.origin()))) {
                     continue;
                 }
-                if (!acp.allows(subscriber, c.resourceUri(), AccessMode.READ)) {
+                if (!authz.allows(subscriber, c.resourceUri(), Operation.READ)) {
                     LOG.debug("suppressing notification about {} to {}: not readable",
                             c.resourceUri(), subscriber.cidUrl());
                     continue;

@@ -462,7 +462,8 @@ class MirrorMoveTest {
     }
 
     private static MoveHandler.Authority all() {
-        return new MoveHandler.Authority(uri -> EnumSet.allOf(AccessMode.class),
+        return new MoveHandler.Authority(uri -> EnumSet.allOf(com.ebremer.lws.authz.Operation.class),
+                (container, created) -> true,
                 (mode, what) -> Problem.forbidden(what));
     }
 

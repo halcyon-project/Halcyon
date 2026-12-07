@@ -1,4 +1,4 @@
-package com.ebremer.lws.acp;
+package com.ebremer.lws.authz;
 
 import com.ebremer.lws.vocab.LWSX;
 import java.util.HashSet;
@@ -23,15 +23,15 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Pins {@link AcpSecuredDatasetGraph}, the dataset the {@code /rdf2} SPARQL
+ * Pins {@link LwsSecuredDatasetGraph}, the dataset the {@code /rdf2} SPARQL
  * endpoint queries. Two guarantees carry the endpoint's security story: the
- * internal graphs (system, ACP, subscriptions, keys, sharing) are invisible
+ * internal graphs (system, ACP, ODRL, subscriptions, keys, sharing) are invisible
  * even to an evaluator that allows EVERYTHING — a private key lives in one of
  * them — and a resource the agent may not read is absent from every access
  * path (enumeration, wildcard find, union, SPARQL), not merely filtered from
  * some of them.
  */
-class AcpSecuredDatasetGraphTest {
+class LwsSecuredDatasetGraphTest {
 
     private static final String R1 = "https://host/W3Clws/readable";
     private static final String R2 = "https://host/W3Clws/forbidden";
@@ -71,7 +71,7 @@ class AcpSecuredDatasetGraphTest {
     private static DatasetGraph rawStore() {
         DatasetGraph dsg = DatasetGraphFactory.createTxnMem();
         dsg.executeWrite(() -> {
-            for (String g : List.of(R1, R2, LWSX.SYSTEM_GRAPH, LWSX.ACP_GRAPH,
+            for (String g : List.of(R1, R2, LWSX.SYSTEM_GRAPH, LWSX.ACP_GRAPH, LWSX.ODRL_GRAPH,
                     LWSX.SUBSCRIPTION_GRAPH, LWSX.KEYS_GRAPH, LWSX.SHARING_GRAPH)) {
                 Node gn = NodeFactory.createURI(g);
                 dsg.add(gn, gn, NodeFactory.createURI("urn:test:p"),
@@ -89,17 +89,17 @@ class AcpSecuredDatasetGraphTest {
 
     @Test
     void internalGraphsAreInvisibleEvenToAnAllowEverythingEvaluator() {
-        Set<String> everything = Set.of(R1, R2, LWSX.SYSTEM_GRAPH, LWSX.ACP_GRAPH,
+        Set<String> everything = Set.of(R1, R2, LWSX.SYSTEM_GRAPH, LWSX.ACP_GRAPH, LWSX.ODRL_GRAPH,
                 LWSX.SUBSCRIPTION_GRAPH, LWSX.KEYS_GRAPH, LWSX.SHARING_GRAPH);
         DatasetGraph raw = rawStore();
-        AcpSecuredDatasetGraph view =
-                new AcpSecuredDatasetGraph(raw, allowing(everything));
+        LwsSecuredDatasetGraph view =
+                new LwsSecuredDatasetGraph(raw, allowing(everything));
 
         raw.executeRead(() -> {
             Set<String> listed = graphUris(view.listGraphNodes());
             assertTrue(listed.contains(R1));
             assertTrue(listed.contains(R2));
-            for (String hidden : List.of(LWSX.SYSTEM_GRAPH, LWSX.ACP_GRAPH,
+            for (String hidden : List.of(LWSX.SYSTEM_GRAPH, LWSX.ACP_GRAPH, LWSX.ODRL_GRAPH,
                     LWSX.SUBSCRIPTION_GRAPH, LWSX.KEYS_GRAPH, LWSX.SHARING_GRAPH)) {
                 assertFalse(listed.contains(hidden), hidden + " must never be listed");
                 assertFalse(view.containsGraph(NodeFactory.createURI(hidden)));
@@ -118,7 +118,7 @@ class AcpSecuredDatasetGraphTest {
     @Test
     void unreadableResourcesAreAbsentFromEveryAccessPath() {
         DatasetGraph raw = rawStore();
-        AcpSecuredDatasetGraph view = new AcpSecuredDatasetGraph(raw, allowing(Set.of(R1)));
+        LwsSecuredDatasetGraph view = new LwsSecuredDatasetGraph(raw, allowing(Set.of(R1)));
 
         raw.executeRead(() -> {
             Set<String> listed = graphUris(view.listGraphNodes());
@@ -143,7 +143,7 @@ class AcpSecuredDatasetGraphTest {
     @Test
     void sparqlOverTheViewSeesOnlyReadableGraphs() {
         DatasetGraph raw = rawStore();
-        AcpSecuredDatasetGraph view = new AcpSecuredDatasetGraph(raw, allowing(Set.of(R1)));
+        LwsSecuredDatasetGraph view = new LwsSecuredDatasetGraph(raw, allowing(Set.of(R1)));
         Dataset ds = DatasetFactory.wrap(view);
 
         raw.executeRead(() -> {

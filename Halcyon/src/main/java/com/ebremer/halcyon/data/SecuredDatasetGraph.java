@@ -60,7 +60,7 @@ public class SecuredDatasetGraph implements DatasetGraph {
     /**
      * L5: nothing lives in the default graph — every resource is its own named
      * graph — so this is unconditionally empty, matching {@code
-     * AcpSecuredDatasetGraph.getDefaultGraph()} in the LWS module.
+     * LwsSecuredDatasetGraph.getDefaultGraph()} in the LWS module.
      * <p>
      * It previously said {@code boolean isReadAllowed = false;} and branched on
      * it, which reached the same answer but left a loaded gun on the table: the
