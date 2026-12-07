@@ -145,10 +145,20 @@ the type was indexed) racing the test under load, not the search.
 
 Verified: HalcyonLWS's 612 tests (548 + 49 + 15), ten of them new, the MCP module's 23 LWS tests, and
 Halcyon and HalcyonMCP compiled against the changed module. The LWS test suite has not moved since
-`7a2ba98`. **Touchstone was not run** against this baseline: its re-baseline on these specifications
-(D-0127; its master at `f236958`) moves the access tests out of `core/` and adds the one MUST test above,
-which the metadata meets, but building a target image needs Docker, whose disk image was on a full system
-drive.
+`7a2ba98`. Touchstone `f236958` (its re-baseline on these specifications, D-0127 and D-0128: the access
+tests out of `core/`, the new MUST above; 262 tests), run locally by its `targetservers/run-all.sh`
+against a target image of this branch (`cb847f3`, built from a `git archive` of it): run `c1626141`,
+**237 passed, 1 failed, 24 inapplicable, conformant**. The new MUST,
+`authz-metadata-subject-identifier-types-include-https`, passed, and so did the OpenID suite's six tests,
+whose provider's ID Tokens carry their client in `aud`. The failure is a SHOULD added since the last
+run, `move-preserves-identifier`, which asks every storage that moves resources to keep the identifier,
+whatever it advertises: the target is the disk mirror, which renames a moved resource and says so
+(`preservesIdentifier: false`, so the MUST twin is inapplicable), divergence 15. A first run, made while
+another harness run was testing a different server, ended three index tests `cantTell` (run `006b27aa`,
+235/1/3/23): their setup `POST`s timed out queued for the store's one writer, under a suite that now runs
+more tests at once. The index module alone passed them (run `51d63331`, 39 passed, 4 inapplicable), as
+did the full run above on a quiet machine. On an idle target a type search answers in about 10 ms and a
+typed create is found by the first search after it.
 
 ## The LWS test suite
 
