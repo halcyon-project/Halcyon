@@ -1236,6 +1236,7 @@ class LwsTestSuiteConformanceTest {
         // RFC 8414 §2: REQUIRED.
         assertTrue(m.containsKey("response_types_supported"));
         // The CID suite is always configured: its token type, and the DID methods it resolves.
+        // "https" is REQUIRED in the list when it is present (lws10-oauth of 3 December 2026, #312).
         assertEquals(List.of("https", "did:key", "did:web"),
                 strings(m.getJsonArray("subject_identifier_types_supported")));
         assertTrue(strings(m.getJsonArray("subject_token_types_supported"))
