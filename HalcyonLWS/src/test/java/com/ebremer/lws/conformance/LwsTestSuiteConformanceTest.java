@@ -104,6 +104,17 @@ class LwsTestSuiteConformanceTest {
     /** The storage URI, which here is also the storage root container. */
     private static final String STORAGE = SITE + "/alice/";
     private static final String ALICE = "https://id.example/alice";
+
+    /**
+     * The access control the harness runs the storage with: {@code odrl} (the default, the
+     * {@code lws-conformance} execution) or {@code acp} (the {@code lws-conformance-acp} execution), so
+     * every test here runs against both policy languages.
+     */
+    private static final String LANGUAGE = System.getProperty("lws.accessControl", "odrl");
+
+    private static boolean odrl() {
+        return !"acp".equals(LANGUAGE);
+    }
     private static final String CLIENT = "https://app.example/id";
 
     private static final String LWS = "https://www.w3.org/ns/lws#";
@@ -134,8 +145,8 @@ class LwsTestSuiteConformanceTest {
         // settings.ttl is read from the working directory, and this writes one. Refuse to run
         // anywhere but the directory the lws-conformance execution gives it, so a real
         // deployment's settings can never be overwritten by running this from an IDE.
-        Assumptions.assumeTrue(cwd.getFileName().toString().equals("lws-conformance"),
-                "run by the lws-conformance surefire execution, in its own working directory");
+        Assumptions.assumeTrue(cwd.getFileName().toString().startsWith("lws-conformance"),
+                "run by an lws-conformance surefire execution, in its own working directory");
 
         deleteTree(cwd.resolve("lws-tdb2"));
         deleteTree(cwd.resolve("content"));
@@ -147,10 +158,11 @@ class LwsTestSuiteConformanceTest {
                     :ProxyHostName "%s" ;
                     :LWSStoreLocation "lws-tdb2" ;
                     :LWSOwner <%s> ;
+                    :LWSAccessControl "%s" ;
                     :LWSAcceptAuthenticationCredentials false ;
                     :hasLWSStorage [ a lws:Storage ; :urlPath "/alice" ;
                                      :storageRoot <%s> ; :namingPolicy "slug" ] .
-                """.formatted(SITE, ALICE, cwd.resolve("content").toUri()));
+                """.formatted(SITE, ALICE, LANGUAGE, cwd.resolve("content").toUri()));
 
         cfg = LwsSettings.get().storages().getFirst();
         as = LwsAuthorizationServer.init(LwsStore.get());
@@ -1125,6 +1137,7 @@ class LwsTestSuiteConformanceTest {
      */
     @Test
     void aResourcesOdrlPolicyIsReadAndWrittenAsJsonOrTurtle() throws Exception {
+        Assumptions.assumeTrue(odrl(), "the storage speaks ODRL");
         givenDataResource("/alice/odrl.txt", "policy-governed", false);
         String uri = SITE + "/alice/odrl.txt";
         assertEquals(401, send("GET", "/alice/odrl.txt", null, Map.of(), null).status());
@@ -1246,27 +1259,42 @@ class LwsTestSuiteConformanceTest {
         assertConformingChallenge(anonymous, "/alice/tnf/notes/", null);
 
         // The public given Read on the root, beside the owner's policy, and only for this: one more
-        // permission in the root's ODRL policy, on the root alone.
-        Res acr = send("GET", "/alice/.acr", owner(), Map.of("Accept", "application/ld+json"), null);
+        // permission in the root's ODRL policy, on the root alone -- or under ACP one more policy in
+        // the root's ACR, through acp:accessControl.
+        String policyType = odrl() ? "application/ld+json" : "text/turtle";
+        Res acr = send("GET", "/alice/.acr", owner(), Map.of("Accept", policyType), null);
         assertEquals(200, acr.status(), acr.text());
-        JsonObject policy = acr.json();
-        JsonObject withPublic = Json.createObjectBuilder(policy)
-                .add("permission", Json.createArrayBuilder(policy.getJsonArray("permission"))
-                        .add(Json.createObjectBuilder()
-                                .add("action", Json.createArrayBuilder().add("read"))
-                                .add("assignee", "http://xmlns.com/foaf/0.1/Agent")
-                                .add("target", STORAGE)))
-                .build();
-        Res opened = send("PUT", "/alice/.acr", owner(), Map.of("Content-Type", "application/ld+json",
-                "If-Match", acr.header("ETag").orElseThrow()), withPublic.toString().getBytes(StandardCharsets.UTF_8));
+        byte[] withPublic;
+        if (odrl()) {
+            JsonObject policy = acr.json();
+            withPublic = Json.createObjectBuilder(policy)
+                    .add("permission", Json.createArrayBuilder(policy.getJsonArray("permission"))
+                            .add(Json.createObjectBuilder()
+                                    .add("action", Json.createArrayBuilder().add("read"))
+                                    .add("assignee", "http://xmlns.com/foaf/0.1/Agent")
+                                    .add("target", STORAGE)))
+                    .build().toString().getBytes(StandardCharsets.UTF_8);
+        } else {
+            withPublic = (acr.text() + """
+
+                    @prefix acp: <http://www.w3.org/ns/solid/acp#> .
+                    @prefix acl: <http://www.w3.org/ns/auth/acl#> .
+                    <%1$s> acp:accessControl <%1$s#tnf-public> .
+                    <%1$s#tnf-public> a acp:AccessControl ; acp:apply <%1$s#tnf-read> .
+                    <%1$s#tnf-read> a acp:Policy ; acp:allOf <%1$s#tnf-anyone> ; acp:allow acl:Read .
+                    <%1$s#tnf-anyone> a acp:Matcher ; acp:agent acp:PublicAgent .
+                    """.formatted(STORAGE + ".acr")).getBytes(StandardCharsets.UTF_8);
+        }
+        Res opened = send("PUT", "/alice/.acr", owner(), Map.of("Content-Type", policyType,
+                "If-Match", acr.header("ETag").orElseThrow()), withPublic);
         assertEquals(204, opened.status(), opened.text());
         try {
             assertEquals(404, send("POST", "/alice/tnf/notes/", null, text, test).status(),
                     "the public has standing here, so it is told the container is not there");
         } finally {
-            String etag = send("GET", "/alice/.acr", owner(), Map.of("Accept", "application/ld+json"), null)
+            String etag = send("GET", "/alice/.acr", owner(), Map.of("Accept", policyType), null)
                     .header("ETag").orElseThrow();
-            Res restored = send("PUT", "/alice/.acr", owner(), Map.of("Content-Type", "application/ld+json",
+            Res restored = send("PUT", "/alice/.acr", owner(), Map.of("Content-Type", policyType,
                     "If-Match", etag), acr.body());
             assertEquals(204, restored.status(), restored.text());
         }
@@ -1618,20 +1646,39 @@ class LwsTestSuiteConformanceTest {
     }
 
     /**
-     * Replace the resource's own ODRL policy (the storage's default access control): public read of
-     * the resource alone, or no policy of its own (so only the owner's, from the root, applies).
+     * Replace the resource's own policy: public read of the resource alone, or no policy of its own
+     * (so only the owner's, from the root, applies) — as an ODRL policy, or under ACP as an ACR.
      */
     private static void givenAccess(String path, boolean publicRead) throws Exception {
         String uri = SITE + path;
-        String doc = publicRead
-                ? "{\"permission\": [{\"action\": [\"read\"], \"assignee\": \"http://xmlns.com/foaf/0.1/Agent\","
-                        + " \"target\": \"" + uri + "\"}]}"
-                : "{\"permission\": []}";
+        String doc;
+        if (odrl()) {
+            doc = publicRead
+                    ? "{\"permission\": [{\"action\": [\"read\"], \"assignee\": \"http://xmlns.com/foaf/0.1/Agent\","
+                            + " \"target\": \"" + uri + "\"}]}"
+                    : "{\"permission\": []}";
+        } else {
+            String acr = uri + ".acr";
+            doc = """
+                    @prefix acp: <http://www.w3.org/ns/solid/acp#> .
+                    @prefix acl: <http://www.w3.org/ns/auth/acl#> .
+                    <%1$s> acp:resource <%2$s> .
+                    """.formatted(acr, uri);
+            if (publicRead) {
+                doc += """
+                        <%1$s> acp:accessControl <%1$s#public> .
+                        <%1$s#public> a acp:AccessControl ; acp:apply <%1$s#read> .
+                        <%1$s#read> a acp:Policy ; acp:allOf <%1$s#anyone> ; acp:allow acl:Read .
+                        <%1$s#anyone> a acp:Matcher ; acp:agent acp:PublicAgent .
+                        """.formatted(acr);
+            }
+        }
+        String policyType = odrl() ? "application/ld+json" : "text/turtle";
         String acrPath = path + ".acr";
-        String etag = send("GET", acrPath, owner(), Map.of("Accept", "application/ld+json"), null)
+        String etag = send("GET", acrPath, owner(), Map.of("Accept", policyType), null)
                 .header("ETag").orElse(null);
         Map<String, String> h = new LinkedHashMap<>();
-        h.put("Content-Type", "application/ld+json");
+        h.put("Content-Type", policyType);
         if (etag != null) {
             h.put("If-Match", etag);
         }

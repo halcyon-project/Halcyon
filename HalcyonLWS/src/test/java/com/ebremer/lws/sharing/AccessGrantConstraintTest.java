@@ -97,7 +97,10 @@ class AccessGrantConstraintTest {
             dir = Files.createTempDirectory("access-grant-constraint");
             Constructor<LwsStore> ctor = LwsStore.class.getDeclaredConstructor(String.class);
             ctor.setAccessible(true);
-            store = ctor.newInstance(dir.resolve("tdb2").toString());
+            // In memory (a null location is a fresh, private in-memory TDB2): a file-backed store's
+            // memory-mapped files cannot be deleted on Windows while the JVM lives, so every test that
+            // opened one left a couple of hundred megabytes in the temp directory behind it.
+            store = ctor.newInstance((String) null);
             cfg = new LwsStorageConfig("/W3Clws", dir.resolve("content"), NamingPolicyType.UUID, SITE);
             // notify is null: nothing here reaches delivery, and a real one would add setup without
             // adding coverage (the same reasoning as AccessSharingRevokeTest).

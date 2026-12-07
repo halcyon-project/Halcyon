@@ -166,6 +166,25 @@
                             <reportsDirectory>${project.build.directory}/surefire-reports</reportsDirectory>
                         </configuration>
                     </execution>
+                    <!-- The same harness again with the storage's access control in ACP rather than ODRL
+                         (:LWSAccessControl "acp"), so every conformance test runs against both
+                         policy languages. -->
+                    <execution>
+                        <id>lws-conformance-acp</id>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <includes>
+                                <include>**/conformance/**/*Test.java</include>
+                            </includes>
+                            <workingDirectory>${project.build.directory}/lws-conformance-acp</workingDirectory>
+                            <reportsDirectory>${project.build.directory}/surefire-reports-acp</reportsDirectory>
+                            <systemPropertyVariables>
+                                <lws.accessControl>acp</lws.accessControl>
+                            </systemPropertyVariables>
+                        </configuration>
+                    </execution>
                     <!-- The servlet tests drive real LwsServlets over a real socket, primed as the app
                          primes them from a settings.ttl they write: several storages of each kind
                          (and with moving on, off, or for data resources only), which the

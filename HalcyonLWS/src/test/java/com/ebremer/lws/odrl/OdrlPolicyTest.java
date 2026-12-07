@@ -7,9 +7,6 @@ import jakarta.json.Json;
 import jakarta.json.JsonObject;
 import java.io.StringReader;
 import java.lang.reflect.Constructor;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import org.apache.jena.rdf.model.Model;
@@ -38,29 +35,21 @@ class OdrlPolicyTest {
     private static final String DOC = "https://host/W3Clws/projects/notes.txt";
     private static final String BOB = "https://bob.example/#me";
 
-    private Path dir;
     private LwsStore store;
 
     @BeforeEach
     void open() throws Exception {
-        dir = Files.createTempDirectory("odrl-policy-test");
+        // In memory (a null location is a fresh, private in-memory TDB2): a file-backed store's
+        // memory-mapped files cannot be deleted on Windows while the JVM lives, so every test that
+        // opened one left a couple of hundred megabytes in the temp directory behind it.
         Constructor<LwsStore> ctor = LwsStore.class.getDeclaredConstructor(String.class);
         ctor.setAccessible(true);
-        store = ctor.newInstance(dir.resolve("tdb2").toString());
+        store = ctor.newInstance((String) null);
     }
 
     @AfterEach
     void close() {
-        try {
-            store.raw().close();
-        } catch (RuntimeException ignore) {
-            // best effort
-        }
-        try (var walk = Files.walk(dir)) {
-            walk.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
-        } catch (Exception ignore) {
-            // TDB2 may still hold locks
-        }
+        store.raw().close();
     }
 
     private static JsonObject json(String s) {
