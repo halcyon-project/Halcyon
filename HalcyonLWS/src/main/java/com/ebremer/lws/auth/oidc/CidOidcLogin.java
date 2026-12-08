@@ -46,6 +46,15 @@ import org.slf4j.LoggerFactory;
  * OAuth's, not LWS's — see PLAN.md. {@code state} defends the callback against CSRF, {@code nonce}
  * against ID Token replay, and the flow refuses unless the ID Token asserts the typed CID URL as its
  * {@code sub} or a {@code webid} claim.
+ *
+ * <p><strong>Issuer-first.</strong> A person who has no CID URL yet — or cannot know it, because their
+ * provider mints it on their first sign-in — cannot type one. {@link #beginAtIssuer} therefore starts
+ * the same flow at one of the providers this deployment explicitly trusts ({@code :AllowedIssuer};
+ * {@link #issuerLogins}), and {@link #complete} then learns the CID URL from the ID Token instead of
+ * comparing against a typed one. The binding is the same, checked in the other order: there the CID
+ * document names the provider and the provider's token asserts the CID URL; here the provider's token
+ * asserts a CID URL and its CID document must name that provider — exactly what {@link LwsOidcVerifier}
+ * checks of a presented credential.
  */
 public final class CidOidcLogin {
 
@@ -64,7 +73,11 @@ public final class CidOidcLogin {
         }
     }
 
-    /** Server-side state for one in-flight login; stash between {@link #begin} and {@link #complete}. */
+    /**
+     * Server-side state for one in-flight login; stash between {@link #begin} (or
+     * {@link #beginAtIssuer}) and {@link #complete}. {@code cidUrl} is null for an issuer-first login,
+     * whose CID URL is learnt from the ID Token.
+     */
     public record Pending(String state, String nonce, String codeVerifier, String cidUrl,
             String issuer, String tokenEndpoint, String clientId) implements java.io.Serializable {
     }
@@ -180,6 +193,46 @@ public final class CidOidcLogin {
         } catch (TrustPolicy.RefusedException e) {
             throw new CidLoginException(e.getMessage());
         }
+        return redirect(issuer, cidUrl);
+    }
+
+    /**
+     * The OpenID Providers a person may sign in at without typing a CID URL ({@link #beginAtIssuer}):
+     * this deployment's explicitly allowed issuers ({@code :AllowedIssuer}, normalised by
+     * {@link TrustPolicy#issuerKey}) that are not also denied, in a stable order.
+     *
+     * <p>Empty when none is configured. An allow-all deployment has no list to offer, and accepting any
+     * issuer a request names would make this server a login launcher for providers nobody chose.
+     */
+    public java.util.List<String> issuerLogins() {
+        TrustPolicy p = issuers();
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String issuer : new java.util.TreeSet<>(p.allowed())) {
+            if (p.permits(issuer)) {
+                out.add(issuer);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Start an issuer-first login: the Authorization-Code + PKCE redirect to {@code issuer}, which
+     * must be one of {@link #issuerLogins}, with no CID URL yet — {@link #complete} learns it from the
+     * ID Token and checks that its CID document names this issuer.
+     *
+     * @throws CidLoginException if the issuer is not offered here, discovery fails, or dynamic
+     *                            registration fails
+     */
+    public Redirect beginAtIssuer(String issuer) {
+        String key = TrustPolicy.issuerKey(issuer);
+        if (key == null || !issuerLogins().contains(key)) {
+            throw new CidLoginException("not an OpenID Provider this deployment offers for sign-in: " + issuer);
+        }
+        return redirect(key, null);
+    }
+
+    /** Discover {@code issuer}, resolve the client, and build the redirect; {@code cidUrl} may be null. */
+    private Redirect redirect(String issuer, String cidUrl) {
         OidcDiscovery disc;
         try {
             disc = OidcDiscovery.fetch(issuer, http, timeout, allowedHosts);
@@ -224,7 +277,9 @@ public final class CidOidcLogin {
     /**
      * Complete the callback: check {@code state}, exchange {@code code} for an ID Token, validate it
      * (signature via the OP's JWKS, issuer, nonce, expiry), and require it to assert the CID URL this
-     * login was for — as its {@code sub} or a {@code webid} claim.
+     * login was for — as its {@code sub} or a {@code webid} claim. For an issuer-first login
+     * ({@link Pending#cidUrl()} null) the CID URL is the one the ID Token asserts, accepted only if
+     * its CID document names this provider (see {@link #boundCidUrl}).
      *
      * @return the authenticated CID URL plus the validated ID Token and refresh token (see {@link Tokens})
      * @throws CidLoginException on any mismatch or validation failure
@@ -255,9 +310,49 @@ public final class CidOidcLogin {
         if (nonce == null || !nonce.equals(pending.nonce())) {
             throw new CidLoginException("id_token nonce mismatch (possible replay)");
         }
+        // Only now, with a token proven authentic, fresh and ours, is anything fetched on its word.
+        String cidUrl = pending.cidUrl() != null ? pending.cidUrl() : boundCidUrl(claims, pending.issuer());
         String refreshToken = tokenResponse.getString("refresh_token", null);
-        return new Tokens(pending.cidUrl(), idToken, refreshToken, pending.issuer(),
+        return new Tokens(cidUrl, idToken, refreshToken, pending.issuer(),
                 pending.tokenEndpoint(), pending.clientId());
+    }
+
+    /**
+     * The CID URL an issuer-first login authenticates: the one the validated ID Token asserts — its
+     * {@code sub} (the LWS credential shape), else a {@code webid} claim — whose CID document names
+     * {@code issuer} as an OpenID Provider. The CID host policy applies as it does to a typed CID URL.
+     *
+     * @throws CidLoginException if the token asserts no CID URL, or none is bound to {@code issuer}
+     */
+    private String boundCidUrl(Claims claims, String issuer) {
+        java.util.List<String> candidates = new java.util.ArrayList<>(2);
+        String sub = claims.getSubject();
+        if (isUrl(sub)) {
+            candidates.add(sub);
+        }
+        String webid = claims.get("webid", String.class);
+        if (isUrl(webid) && !webid.equals(sub)) {
+            candidates.add(webid);
+        }
+        if (candidates.isEmpty()) {
+            throw new CidLoginException("the id_token asserts no CID URL (sub=" + sub
+                    + "): this provider's accounts have no CID document to sign in with");
+        }
+        String why = null;
+        for (String candidate : candidates) {
+            try {
+                cidHosts().require("CID host", candidate);
+                Model cid = cids.dereference(candidate, allowedHosts);
+                if (cids.declaresOpenIdProvider(cid, candidate, issuer)) {
+                    return candidate;
+                }
+                why = "its CID document does not name <" + issuer + "> as an OpenID Provider";
+            } catch (TrustPolicy.RefusedException | SsrfGuard.BlockedException | CidResolver.CidException e) {
+                why = e.getMessage();
+            }
+        }
+        throw new CidLoginException("the id_token's CID URL " + candidates + " is not bound to <"
+                + issuer + ">: " + why);
     }
 
     /**
@@ -315,7 +410,9 @@ public final class CidOidcLogin {
 
     /**
      * Validate an ID Token as this login's CID URL credential: signed, JWKS-verified, issuer and expiry
-     * correct, issued to this client, and asserting the CID URL as {@code sub} or a {@code webid} claim.
+     * correct, issued to this client, and asserting the CID URL as {@code sub} or a {@code webid} claim
+     * — that last check skipped when {@code cidUrl} is null (an issuer-first login, whose binding
+     * {@link #boundCidUrl} checks from the other side).
      *
      * <p>Issued to this client is OpenID Connect Core §3.1.3.7: {@code aud} MUST contain the
      * {@code client_id} the code was exchanged as, and an {@code azp}, if present, SHOULD be it. Both
@@ -352,7 +449,8 @@ public final class CidOidcLogin {
             throw new CidLoginException("the id_token's authorized party is " + azp + ", not " + clientId);
         }
         // The OP must assert the typed CID URL — as sub (the LWS credential shape) or a webid claim.
-        boolean bound = cidUrl.equals(claims.getSubject())
+        boolean bound = cidUrl == null
+                || cidUrl.equals(claims.getSubject())
                 || cidUrl.equals(claims.get("webid", String.class));
         if (!bound) {
             throw new CidLoginException("the id_token does not assert the requested CID URL <"

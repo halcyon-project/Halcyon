@@ -43,6 +43,16 @@ public final class CidLogin {
     }
 
     /**
+     * The OpenID Providers a person may sign in at without typing a CID URL (issuer-first): the
+     * explicitly allowed issuers of {@code settings.ttl}'s {@code :AllowedIssuer}. Empty when the
+     * login is off or no issuer is configured.
+     */
+    public static java.util.List<String> issuerLogins() {
+        ensureLoaded();
+        return enabled && flow != null ? flow.issuerLogins() : java.util.List.of();
+    }
+
+    /**
      * The locally-configured groups for a signed-in CID URL (Option B role mapping), or an empty set.
      * Local policy only — group/role membership is never taken from the OP's token, so no OpenID
      * Provider a CID URL happens to name can grant a local role such as {@code admin}.
