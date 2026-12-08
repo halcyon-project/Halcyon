@@ -47,6 +47,7 @@ core test suite the README then linked (#213).
 | [lws10-oauth](https://w3c.github.io/lws-protocol/lws10-oauth/) | The LWS OAuth Profile: authentication credentials and the **authorization** framework (RFC 9728 discovery, token exchange, token validation), core's Authentication and Authorization until 23 November 2026 | ● |
 | [lws10-access](https://w3c.github.io/lws-protocol/lws10-access/) | Access requests and grants: discovery (`AccessRequestService`, `AccessGrantService`), the data model, the JSON-LD serialization, the endpoints, notifications; core's Access Requests and Grants until 3 December 2026 | ● `sharing/AccessSharing` |
 | [lws10-odrl-profile](https://w3c.github.io/lws-protocol/lws10-odrl-profile/) | The ODRL access profile (`https://www.w3.org/ns/lws#AccessProfile`): types, actions, assignee, targets, constraints; core's Access Profile until 3 December 2026 | ● every constraint enforced, `purpose` never satisfied (divergences 6, 7) |
+| [lws10-odrl-profile, `odrl-profile` proposal](https://raw.githack.com/w3c/lws-protocol/odrl-profile/lws10-odrl-profile/index.html) | The proposed rewrite of the profile as an ODRL profile (`https://www.w3.org/TR/lws10-odrl-profile/`): `Request`/`Agreement` policies, `permission`, single-resource and asset-collection targets, `refinement`, `client`/`purpose`/`dateTime` constraints, `format`/`type` refinements | ◐ the policy language of the storage's own access control ([below](#access-control-in-odrl-7-december-2026)); access grants still take the 3 December shape |
 | [lws10-index](https://w3c.github.io/lws-protocol/lws10-index/) | Type Index Service, Type Search Service | ● |
 | [lws10-notifications-webhook](https://w3c.github.io/lws-protocol/lws10-notifications-webhook/) | Webhook subscriptions, RFC 9421 signed delivery | ● |
 | [lws10-authn-openid](https://w3c.github.io/lws-protocol/lws10-authn-openid/) | ID Token as an authentication credential, CID URL → CID document → OpenID Provider; `azp` the client, which `aud` MUST include | ● |
@@ -61,6 +62,45 @@ ones its deployment needs; lws10-core requires the *authorization framework* (th
 two unimplemented suites are recorded as open items below rather than as divergences. Nor does it require
 access requests and grants: a storage MAY advertise their services (lws10-access), and this one does, with
 the ODRL profile.
+
+## Access control in ODRL (7 December 2026)
+
+lws10-core leaves the access control policy language to the server (divergence 12). Since 7 December 2026
+this one speaks **ODRL** by default — the LWS ODRL access profile as the `odrl-profile` proposal of
+w3c/lws-protocol writes it (an unofficial proposal, read on 7 December 2026) — and ACP with
+`:LWSAccessControl "acp"` ([configuration.md](configuration.md#access-control)). The proposal defines the
+policies of access requests and grants; this storage uses the same policies, evaluated by `OdrlEngine`, as
+the access control of every resource, with each resource's own policy at `{resource}.acr`.
+
+What it follows, by section of the proposal:
+
+| Section | Here |
+|---|---|
+| Policies: Type, Identifier, Profile, Permissions | A resource's own policy is an ODRL `Set` (a `Policy` or `Agreement` is accepted; a `Request` or `Offer`, which grant nothing, is refused) whose `id` is `{resource}.acr`; `profile` is `https://www.w3.org/TR/lws10-odrl-profile/`, and another profile is refused. |
+| Actions | `read`, `modify`, `create` (`lws:create`), `delete` supported and enforced on GET/HEAD, PUT/PATCH, POST, DELETE; a `create` on a single resource is into that container, on a collection into any container of it, for a resource that would satisfy its refinements. |
+| Assignee | A URI; `foaf:Agent` is every agent, the unauthenticated included. |
+| Assigner | Recorded (an access grant's policy names the granting agent); not consulted. |
+| Targets, Single Resources, Asset Collections | As written: a URI governs that resource alone; an `AssetCollection`'s `source` container governs it and everything within it, each member subject to the refinements. |
+| Constraints | `client`, `purpose`, `dateTime` (MUST), all of which must hold; `purpose` is never satisfied (no request states one). |
+| Refinements | `format`, `type` (MUST), evaluated against each member and, for `create`, against the resource the request describes (its `Content-Type`, its `Link: <T>; rel="type"`). |
+| JSON-LD Context | Both contexts are written on every policy served; neither is fetched — the terms are mapped directly (`OdrlJson`). |
+
+And beyond it, each an ODRL 2.2 construct the proposal does not exclude, enforced rather than ignored:
+
+- **Prohibitions and the conflict strategy.** An applicable prohibition beats an applicable permission
+  unless every policy with an applicable rule says `conflict: perm`; ODRL's default, `invalid`, and
+  `prohibit` both refuse (ODRL Information Model 2.2 §2.10).
+- **Control is `grantUse`**, ODRL's "grant the use of the Asset to third parties"; and `use`, which every
+  action is `includedIn`, permits or prohibits all of them.
+- **Party collections** for the seeded root policy and the editor: `acp:AuthenticatedAgent`,
+  `acp:CreatorAgent`, `acp:OwnerAgent`, with ACP's meaning.
+- **`format` and `type` as constraints**, asked of the resource the action is on, which is how an access
+  grant in the 3 December shape carries them; and `and`/`or`/`xone` logical constraints.
+- **Three-valued conditions**: an unknowable condition never lets a permission apply and never stops a
+  prohibition applying.
+
+Anything else — a duty, a refined party or action, another action, operand or operator, an unknown key —
+is refused `422` rather than dropped.
 
 ## What changed in the 21 September revision, and what it changed here
 
@@ -278,15 +318,17 @@ Each of these is a choice, with the reason it was made. None is an oversight.
     content-and-metadata update is OPTIONAL, and a server that does not support it "MUST ignore the
     preference"; off is that ignore path.
 
-12. **The authorization model is ACP**, not a scheme the protocol names — lws10-core deliberately
-    leaves the policy language to the server, requiring only that access decisions be enforced. ACP
-    is evaluated by the in-house `jena-permissions` fork at SPARQL-algebra level, which is what makes
-    the Type Index and Type Search authorization-filtered by construction rather than by a
+12. **The authorization model is ODRL by default, or ACP** (`:LWSAccessControl`), not a scheme the
+    protocol names — lws10-core deliberately leaves the policy language to the server, requiring only
+    that access decisions be enforced. ODRL is the LWS ODRL access profile as the `odrl-profile`
+    proposal writes it ([above](#access-control-in-odrl-7-december-2026)); ACP is Solid's. Either is
+    evaluated, for queries, through the in-house `jena-permissions` fork, which is what makes the Type
+    Index, Type Search and the SPARQL views authorization-filtered by construction rather than by a
     post-filter that could be forgotten.
 
 13. **Replacing an access-control resource requires a precondition (`428` without one).** Every
     write lws10-core defines may be unconditional (#228), and here it may. The `.acr` is not one of
-    them: it is this storage's ACP policy, outside the protocol, and a lost update there is not a
+    them: it is this storage's access control policy (ODRL or ACP), outside the protocol, and a lost update there is not a
     lost edit but a silently changed authorization decision — a revocation that evaporates. So an
     agent cannot rewrite a policy without having read the one it replaces.
 
@@ -358,6 +400,16 @@ Each of these is a choice, with the reason it was made. None is an oversight.
   LWS context, and so a container's RDF in the LWS profile, says `http://schema.org/`. A SPARQL query
   over the store and the profile RDF of a listing therefore name `size` differently. Aligning the
   store needs a migration of every resource graph.
+- **Access grants in the proposal's shape.** The `odrl-profile` proposal makes each `access` item an ODRL
+  policy — `type` `Request` or `Agreement`, `permission` objects, the profile URI
+  `https://www.w3.org/TR/lws10-odrl-profile/` — where the 3 December documents have an `AccessPolicy` with
+  a target matcher and `value`s. Requests and grants still take the 3 December shape (and advertise
+  `lws:AccessProfile` in `conformsTo`); under ODRL a grant is *installed* as the proposal's `Agreement`.
+  Accept the proposal's shape, and advertise its profile, if it is merged.
+- **ODRL `type` from `Link` headers.** The proposal says a resource's types are "the type URLs expressed
+  in the HTTP `Link` headers of a Storage Resource"; a resource here advertises only its LWS type there,
+  while a `type` refinement also sees the types declared for it with `Link: <T>; rel="type"` on create or
+  PUT (kept in `urn:lws:system`). Advertising those in its `Link` headers would make the two agree.
 - **Re-check against newer drafts.** Clone `w3c/lws-protocol` fresh and
   `git log c301ba4..` over `lws10-core`, `lws10-oauth`, `lws10-access`, `lws10-odrl-profile`,
   `lws10-index`, `lws10-notifications-webhook`, `lws10-authn-*` and `lws10-vocab` — and read each PR's

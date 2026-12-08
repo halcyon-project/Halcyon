@@ -46,12 +46,18 @@ public final class AcpBootstrap {
     public static final class UnownedStorageException extends IllegalStateException {
         private static final long serialVersionUID = 1L;
 
-        UnownedStorageException(String message) {
+        public UnownedStorageException(String message) {
             super(message);
         }
     }
 
-    private static String requireOwner(String root) {
+    /**
+     * The storage's owner, from {@code :LWSOwner}; a storage without one is refused, whichever policy
+     * language its root policy is to be written in.
+     *
+     * @throws UnownedStorageException when no owner is configured
+     */
+    public static String requireOwner(String root) {
         String ownerCidUrl = LwsSettings.get().owner();
         if (ownerCidUrl != null && !ownerCidUrl.isBlank()) {
             return ownerCidUrl;

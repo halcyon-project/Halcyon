@@ -137,7 +137,7 @@ class AccessSharingRevokeTest {
 
         // remove() mutates the models directly and assumes an ambient write transaction, the
         // same contract AcrStore.replace/purge carry; the servlet supplies one.
-        store.write(() -> new AccessSharing(store, null, null).remove(true, GRANT_ID));
+        store.write(() -> new AccessSharing(store, null, null, com.ebremer.lws.authz.AccessControl.ACP).remove(true, GRANT_ID));
 
         assertEquals(Set.of(AccessMode.READ), childModes(),
                 "revoking a grant must not destroy the storage root's policy");
@@ -150,7 +150,7 @@ class AccessSharingRevokeTest {
     void revokingAGrantStillRemovesItsOwnNodes() {
         // remove() mutates the models directly and assumes an ambient write transaction, the
         // same contract AcrStore.replace/purge carry; the servlet supplies one.
-        store.write(() -> new AccessSharing(store, null, null).remove(true, GRANT_ID));
+        store.write(() -> new AccessSharing(store, null, null, com.ebremer.lws.authz.AccessControl.ACP).remove(true, GRANT_ID));
 
         store.read(() -> {
             Model acp = store.acp();

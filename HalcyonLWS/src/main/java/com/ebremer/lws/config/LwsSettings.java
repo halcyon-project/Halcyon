@@ -61,6 +61,7 @@ public final class LwsSettings {
     private final List<LwsStorageConfig> storages;
     private final String storeLocation;
     private final String owner;
+    private final com.ebremer.lws.authz.AccessControl accessControl;
     private final boolean includeActor;
     private final boolean batchNotifications;
     private final boolean setLinkset;
@@ -80,6 +81,7 @@ public final class LwsSettings {
         this.storeLocation = readStoreLocation(m);
         this.storages = readStorages(m);
         this.owner = readOwner(m);
+        this.accessControl = com.ebremer.lws.authz.AccessControl.parse(readString(m, "LWSAccessControl"));
         this.includeActor = readBoolean(m, "LWSIncludeActor", false);
         this.batchNotifications = readBoolean(m, "LWSBatchNotifications", false);
         this.setLinkset = readBoolean(m, "LWSSetLinkset", false);
@@ -198,14 +200,19 @@ public final class LwsSettings {
     }
 
     /**
+     * The policy language access control speaks, from {@code :LWSAccessControl}: {@code "odrl"}
+     * (the default) or {@code "acp"}. See {@link com.ebremer.lws.authz.AccessControl}.
+     */
+    public com.ebremer.lws.authz.AccessControl accessControl() {
+        return accessControl;
+    }
+
+    /**
      * CID URL of the storage controller, from {@code :LWSOwner}.
      *
-     * <p>Null when unset, in which case the bootstrap policy grants full control to
-     * any <em>authenticated</em> agent instead. That is a deliberate development
-     * default — a storage whose root ACR named nobody would be unwritable by anyone,
-     * including the person trying to configure it — but it is a permissive one, and
-     * {@code AcpBootstrap} logs a warning saying so. Anonymous access is never
-     * granted by default either way.
+     * <p>Null when unset, in which case the storage refuses to start: its root policy would otherwise
+     * have to grant full control to someone it cannot name ({@code AcpBootstrap.requireOwner}).
+     * Anonymous access is never granted by default.
      */
     public String owner() {
         return owner;

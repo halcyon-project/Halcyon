@@ -1,4 +1,4 @@
-package com.ebremer.lws.acp;
+package com.ebremer.lws.authz;
 
 import com.ebremer.lws.vocab.LWSX;
 import java.util.Iterator;
@@ -18,8 +18,9 @@ import org.apache.jena.sparql.graph.GraphZero;
 import org.apache.jena.util.iterator.WrappedIterator;
 
 /**
- * A read-only, ACP-filtered view of the store, built on Halcyon's
- * {@code jena-permissions} fork.
+ * A read-only, authorization-filtered view of the store, built on Halcyon's
+ * {@code jena-permissions} fork. Which policy language decides — ACP or ODRL — is the
+ * {@link AccessEngine}'s business; this only asks it.
  *
  * <p>This is what lets the Type Index and Type Search services be correct by
  * construction. Their spec does not merely ask that unauthorized results be omitted —
@@ -29,18 +30,19 @@ import org.apache.jena.util.iterator.WrappedIterator;
  * to. Filtering the <em>dataset</em> means an unauthorized resource simply is not
  * there to be found, and a query cannot accidentally see it.
  *
- * <p>Four graphs are hidden unconditionally, from graph enumeration and from every
- * wildcard scan alike: {@code urn:lws:system}, which holds the mapping from resource
- * URI to storage key; {@code urn:lws:acp}, which holds the access control policies
- * themselves; {@code urn:lws:subscriptions}, which holds subscribers' inboxes and topics;
- * and {@code urn:lws:keys}, which holds the webhook signing key and the cursor HMAC secret.
+ * <p>The internal graphs ({@link LWSX#INTERNAL_GRAPHS}) are hidden unconditionally, from graph
+ * enumeration and from every wildcard scan alike: {@code urn:lws:system}, which holds the mapping
+ * from resource URI to storage key; {@code urn:lws:acp} and {@code urn:lws:odrl}, which hold the
+ * access control policies themselves; {@code urn:lws:subscriptions}, which holds subscribers'
+ * inboxes and topics; {@code urn:lws:keys}, which holds the webhook signing key and the cursor HMAC
+ * secret; and {@code urn:lws:sharing}, which holds access requests and grants.
  * None is an LWS resource, and a search that could reach any of them would hand a client the
  * storage's internal layout, the rules that are supposed to be constraining it, or its
  * private key.
  *
  * <p>Read-only on purpose. Writes go through the raw dataset after an explicit
- * {@link AcpEngine} check at the HTTP layer, because the graph-level evaluator cannot
- * express LWS's write rules — see {@link AcpSecurityEvaluator}.
+ * {@link AccessEngine} check at the HTTP layer, because the graph-level evaluator cannot
+ * express LWS's write rules — see {@link LwsSecurityEvaluator}.
  *
  * <p>Implements {@link DatasetGraphWrapperView} — the marker that tells query
  * engines this wrapper CHANGES THE VIEW and must never be unwrapped to reach
@@ -48,20 +50,18 @@ import org.apache.jena.util.iterator.WrappedIterator;
  * wrapper superclass would otherwise delegate straight to the unfiltered base.
  * Without both, a SPARQL query over this dataset read through to forbidden
  * graphs even though every {@code find(...)} was filtered; pinned by
- * {@code AcpSecuredDatasetGraphTest.sparqlOverTheViewSeesOnlyReadableGraphs}.
+ * {@code LwsSecuredDatasetGraphTest.sparqlOverTheViewSeesOnlyReadableGraphs}.
  */
-public final class AcpSecuredDatasetGraph extends DatasetGraphReadOnly
+public final class LwsSecuredDatasetGraph extends DatasetGraphReadOnly
         implements DatasetGraphWrapperView {
 
-    private static final Set<String> HIDDEN = Set.of(
-            LWSX.SYSTEM_GRAPH, LWSX.ACP_GRAPH, LWSX.SUBSCRIPTION_GRAPH, LWSX.KEYS_GRAPH,
-            LWSX.SHARING_GRAPH);
+    private static final Set<String> HIDDEN = LWSX.INTERNAL_GRAPHS;
 
     private final DatasetGraph base;
     private final SecurityEvaluator evaluator;
     private final Object principal;
 
-    public AcpSecuredDatasetGraph(DatasetGraph base, SecurityEvaluator evaluator) {
+    public LwsSecuredDatasetGraph(DatasetGraph base, SecurityEvaluator evaluator) {
         super(base);
         this.base = base;
         this.evaluator = evaluator;
@@ -97,7 +97,7 @@ public final class AcpSecuredDatasetGraph extends DatasetGraphReadOnly
     /**
      * The union is built over {@code this}, never over {@code base}. Building it over the
      * unfiltered dataset would hand a query every triple in the store through the back
-     * door, ACP and hidden graphs alike.
+     * door, policies and hidden graphs alike.
      */
     @Override
     public Graph getUnionGraph() {

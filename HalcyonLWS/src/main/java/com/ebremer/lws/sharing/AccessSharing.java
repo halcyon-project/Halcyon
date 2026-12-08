@@ -1,11 +1,17 @@
 package com.ebremer.lws.sharing;
 
 import com.ebremer.lws.acp.AccessMode;
-import com.ebremer.lws.acp.AcpEngine;
+import com.ebremer.lws.authz.AccessControl;
+import com.ebremer.lws.authz.AccessEngine;
+import com.ebremer.lws.authz.Operation;
+import com.ebremer.lws.authz.ResourceAttributes;
 import com.ebremer.lws.auth.AgentContext;
 import com.ebremer.lws.config.LwsStorageConfig;
 import com.ebremer.lws.http.Problem;
 import com.ebremer.lws.notify.Notifications;
+import com.ebremer.lws.odrl.Odrl;
+import com.ebremer.lws.odrl.OdrlPolicyStore;
+import com.ebremer.lws.odrl.OdrlProfile;
 import com.ebremer.lws.store.LwsStore;
 import com.ebremer.lws.store.ResourceRegistry;
 import com.ebremer.lws.vocab.ACP;
@@ -45,18 +51,20 @@ import org.slf4j.LoggerFactory;
  * access. It grants nothing on its own. An <strong>access grant</strong> is the controller's answer,
  * and it is load-bearing — lws10-access: "When an access grant is created or revoked … it is
  * the responsibility of the server to adjust any underlying access policy to account for the
- * change." So creating a grant installs an ACP policy, and revoking one removes exactly that policy.
+ * change." So creating a grant installs a policy — in the storage's policy language, ODRL or ACP — and
+ * revoking one removes exactly that policy.
  *
  * <p><strong>Every access-profile constraint is enforced, and anything else fails closed.</strong>
  * The ODRL access profile (lws10-odrl-profile §8) defines five {@code leftOperand} values — {@code client},
  * {@code format}, {@code type}, {@code purpose} and {@code dateTime} — and "a server advertising
- * support for this profile MUST support" all five. A single {@code client eq} becomes an
- * {@code acp:client} matcher, and {@code dateTime} the validity window the ACP engine honours. The
- * rest are recorded on the grant's ACR node as {@link LWSX#constraint} nodes, which
- * {@code AcpEngine} evaluates on every request against the resource as it is then: {@code format}
- * against its media type, {@code type} against the LWS type its {@code rel="type"} link names,
- * {@code client} against the requesting client. A grant is a promise that "all constraints MUST be
- * satisfied", so each node must hold for the policy to apply. {@code purpose} is accepted and never
+ * support for this profile MUST support" all five. Under ODRL every one becomes an ODRL constraint of
+ * the grant's {@code Agreement}, which {@code OdrlEngine} evaluates on every request. Under ACP a
+ * single {@code client eq} becomes an {@code acp:client} matcher, {@code dateTime} the validity window
+ * the ACP engine honours, and the rest {@link LWSX#constraint} nodes on the grant's ACR node, which
+ * {@code AcpEngine} evaluates on every request. Either way each is judged against the resource as it is
+ * then: {@code format} against its media type, {@code type} against its type, {@code client} against
+ * the requesting client. A grant is a promise that "all constraints MUST be satisfied", so each must
+ * hold for the policy to apply. {@code purpose} is accepted and never
  * satisfied: the draft does not say how a request states its purpose, so no request can show it
  * meets one, and granting anyway would over-grant. An operand or operator outside the profile is
  * still refused (422), never quietly under-enforced.
@@ -68,12 +76,19 @@ import org.slf4j.LoggerFactory;
  * for the same reason an unenforceable constraint is: honouring the {@code value}s while ignoring
  * the {@code type} would grant access to resources the grant did not describe.
  *
- * <p><strong>The grant's policy is its own ACR node, not the target's.</strong> The engine finds a
- * resource's policies by {@code acp:resource}, so a separate node
- * ({@code urn:lws:grantacr:{id}-{n}}) with {@code acp:resource <target>} grants access just as the
- * client-writable {@code {target}.acr} does — but it is untouched by an {@code AcrStore.replace} of
- * that ACR, whose reference-counted purge only ever reaches from {@code {target}.acr}. So a grant
- * survives the owner editing the resource's own ACR, and revoking the grant removes only its node.
+ * <p><strong>The grant's policy is its own, not the target's.</strong> In the language the storage
+ * is configured with ({@code AccessControl}):
+ * <ul>
+ *   <li><strong>ODRL</strong> — each target of each access item becomes an ODRL {@code Agreement} of
+ *       its own, {@code urn:lws:grantpolicy:{id}-{n}}: one permission, the item's actions, its assignee
+ *       (or {@code foaf:Agent}), the granting agent as assigner, the target as a single asset, and every
+ *       constraint as an ODRL constraint the engine evaluates per request.</li>
+ *   <li><strong>ACP</strong> — the engine finds a resource's policies by {@code acp:resource}, so a
+ *       separate node ({@code urn:lws:grantacr:{id}-{n}}) with {@code acp:resource <target>} grants
+ *       access just as the client-writable {@code {target}.acr} does.</li>
+ * </ul>
+ * Either way it is untouched by a replacement of {@code {target}.acr}, so a grant survives the owner
+ * editing the resource's own policy, and revoking the grant removes exactly what it installed.
  */
 public final class AccessSharing {
 
@@ -82,6 +97,7 @@ public final class AccessSharing {
     private static final String REQUEST_NS = "urn:lws:accessrequest:";
     private static final String GRANT_NS = "urn:lws:accessgrant:";
     private static final String GRANT_ACR_NS = "urn:lws:grantacr:";
+    private static final String GRANT_POLICY_NS = "urn:lws:grantpolicy:";
 
     private static final Set<String> ACTIONS = Set.of("read", "modify", "create", "delete");
     private static final String PUBLIC_AGENT = "http://xmlns.com/foaf/0.1/Agent";
@@ -132,11 +148,18 @@ public final class AccessSharing {
     private final LwsStore store;
     private final LwsStorageConfig cfg;
     private final Notifications notify;
+    /** The policy language a grant is installed in: the storage's own. */
+    private final AccessControl language;
 
     public AccessSharing(LwsStore store, LwsStorageConfig cfg, Notifications notify) {
+        this(store, cfg, notify, AccessControl.configured());
+    }
+
+    public AccessSharing(LwsStore store, LwsStorageConfig cfg, Notifications notify, AccessControl language) {
         this.store = store;
         this.cfg = cfg;
         this.notify = notify;
+        this.language = language;
     }
 
     private Model graph() {
@@ -156,9 +179,9 @@ public final class AccessSharing {
     }
 
     /** True iff the agent controls the whole storage — the "storage controller" the spec names. */
-    public boolean isController(AgentContext agent, AcpEngine acp) {
+    public boolean isController(AgentContext agent, AccessEngine authz) {
         return agent.isAuthenticated()
-                && acp.allows(agent, cfg.storageRootUri(), AccessMode.CONTROL);
+                && authz.allows(agent, cfg.storageRootUri(), Operation.CONTROL);
     }
 
     // --- Access requests ----------------------------------------------------
@@ -192,7 +215,7 @@ public final class AccessSharing {
      * do so — which is no new capability, since a controller can already write those ACRs; the
      * grant is a convenience and a record. Returns the grant's URI.
      */
-    public String createGrant(AgentContext agent, AcpEngine acp, JsonObject doc) {
+    public String createGrant(AgentContext agent, AccessEngine authz, JsonObject doc) {
         if (!agent.isAuthenticated()) {
             throw Problem.forbidden("an access grant must be made by an authenticated agent");
         }
@@ -207,7 +230,7 @@ public final class AccessSharing {
             ResourceRegistry reg = new ResourceRegistry(store, cfg);
             for (Policy p : policies) {
                 for (String target : p.targets()) {
-                    if (!acp.allows(agent, target, AccessMode.CONTROL)) {
+                    if (!authz.allows(agent, target, Operation.CONTROL)) {
                         throw Problem.forbidden("only an agent with Control over " + target
                                 + " may grant access to it");
                     }
@@ -221,16 +244,18 @@ public final class AccessSharing {
             Model acpModel = store.acp();
             Model g = graph();
             // Re-authorize inside the write, against a fresh engine (the pre-check memoised).
-            AcpEngine now = new AcpEngine(store);
+            AccessEngine now = language.engine(store);
             List<String> installed = new ArrayList<>();
             int n = 0;
             for (Policy p : policies) {
                 for (String target : p.targets()) {
-                    if (!now.allows(agent, target, AccessMode.CONTROL)) {
+                    if (!now.allows(agent, target, Operation.CONTROL)) {
                         throw Problem.forbidden("only an agent with Control over " + target
                                 + " may grant access to it");
                     }
-                    installed.add(installPolicy(acpModel, id, n++, target, p));
+                    installed.add(language == AccessControl.ODRL
+                            ? installOdrlPolicy(id, n++, target, p, agent.cidUrl())
+                            : installPolicy(acpModel, id, n++, target, p));
                 }
             }
             Resource s = node(true, id);
@@ -336,6 +361,63 @@ public final class AccessSharing {
             }
         }
         return acrUri;
+    }
+
+    /**
+     * Install one grant policy as an ODRL {@code Agreement} of its own governing {@code target} alone.
+     * Returns its identifier, recorded on the grant so revocation removes exactly this and nothing
+     * else.
+     *
+     * <p>The constraints carry over as the engine evaluates them: a client as {@code client eq}, the
+     * other access-profile constraints as {@code isAnyOf} over their values, and the validity window as
+     * {@code dateTime gteq} its start and {@code dateTime lt} its end — the end exclusive, as the ACP
+     * engine has always enforced it.
+     */
+    private String installOdrlPolicy(String grantId, int n, String target, Policy p, String assigner) {
+        String uid = GRANT_POLICY_NS + grantId + "-" + n;
+        Set<String> actions = new java.util.LinkedHashSet<>();
+        for (String a : p.actions()) {
+            actions.add(switch (a) {
+                case "read" -> OdrlProfile.READ;
+                case "modify" -> OdrlProfile.MODIFY;
+                case "create" -> OdrlProfile.CREATE;
+                default -> OdrlProfile.DELETE;
+            });
+        }
+        List<Odrl.Constraint> constraints = new ArrayList<>();
+        if (p.client() != null) {
+            constraints.add(new Odrl.Atomic(OdrlProfile.CLIENT, com.ebremer.lws.vocab.ODRL.eq.getURI(),
+                    List.of(Odrl.Value.literal(p.client(), OdrlProfile.XSD_STRING))));
+        }
+        for (Constraint c : p.constraints()) {
+            String left = switch (c.leftOperand()) {
+                case "client" -> OdrlProfile.CLIENT;
+                case "format" -> OdrlProfile.FORMAT;
+                case "type" -> OdrlProfile.TYPE;
+                default -> OdrlProfile.PURPOSE;
+            };
+            List<Odrl.Value> values = new ArrayList<>();
+            for (String v : c.values()) {
+                values.add(left.equals(OdrlProfile.TYPE) || left.equals(OdrlProfile.PURPOSE)
+                        ? Odrl.Value.iri(v) : Odrl.Value.literal(v, OdrlProfile.XSD_STRING));
+            }
+            constraints.add(new Odrl.Atomic(left, com.ebremer.lws.vocab.ODRL.isAnyOf.getURI(), values));
+        }
+        if (p.notBefore() != null) {
+            constraints.add(new Odrl.Atomic(OdrlProfile.DATE_TIME, com.ebremer.lws.vocab.ODRL.gteq.getURI(),
+                    List.of(Odrl.Value.literal(p.notBefore(), OdrlProfile.XSD_DATE_TIME))));
+        }
+        if (p.notAfter() != null) {
+            constraints.add(new Odrl.Atomic(OdrlProfile.DATE_TIME, com.ebremer.lws.vocab.ODRL.lt.getURI(),
+                    List.of(Odrl.Value.literal(p.notAfter(), OdrlProfile.XSD_DATE_TIME))));
+        }
+        Odrl.Rule rule = new Odrl.Rule(Odrl.Kind.PERMISSION, actions,
+                p.publicAgent() ? OdrlProfile.PUBLIC : p.assignee(), assigner,
+                List.of(new Odrl.Asset(target)), constraints);
+        OdrlPolicyStore.install(store, new Odrl.Policy(uid,
+                Set.of(com.ebremer.lws.vocab.ODRL.Agreement.getURI()),
+                com.ebremer.lws.vocab.ODRL.LWS_PROFILE, null, List.of(rule)));
+        return uid;
     }
 
     // --- Listing / retrieval / removal --------------------------------------
@@ -446,7 +528,13 @@ public final class AccessSharing {
         if (grant) {
             Model acp = store.acp();
             for (RDFNode pn : g.listObjectsOfProperty(s, LWSX.grantedPolicy).toList()) {
-                if (pn.isURIResource()) {
+                if (!pn.isURIResource()) {
+                    continue;
+                }
+                // Whichever language the grant was installed in, whatever the storage speaks now.
+                if (pn.asResource().getURI().startsWith(GRANT_POLICY_NS)) {
+                    OdrlPolicyStore.remove(store, pn.asResource().getURI());
+                } else {
                     removeGrantPolicy(acp, pn.asResource());
                 }
             }
@@ -491,7 +579,7 @@ public final class AccessSharing {
 
     /** A grant policy, reduced to what the ACP translation needs. */
     /** @param matcher which Storage Resources this policy's targets are declared to be */
-    private record Policy(Set<AccessMode> modes, boolean publicAgent, String assignee, String client,
+    private record Policy(Set<AccessMode> modes, Set<String> actions, boolean publicAgent, String assignee, String client,
             List<String> targets, TargetMatcher matcher,
             String notBefore, String notAfter, String inbox, List<Constraint> constraints) {
     }
@@ -522,12 +610,14 @@ public final class AccessSharing {
             throw Problem.badRequest("an access policy requires a non-empty \"action\" array");
         }
         EnumSet<AccessMode> modes = EnumSet.noneOf(AccessMode.class);
+        Set<String> actionTerms = new java.util.LinkedHashSet<>();
         for (JsonValue a : actions) {
             String action = asString(a);
             if (!ACTIONS.contains(action)) {
                 throw Problem.badRequest("unsupported action \"" + action
                         + "\"; supported: read, modify, create, delete");
             }
+            actionTerms.add(action);
             modes.add(switch (action) {
                 case "read" -> AccessMode.READ;
                 case "create" -> AccessMode.APPEND;
@@ -647,7 +737,7 @@ public final class AccessSharing {
                 }
             }
         }
-        return new Policy(modes, publicAgent, assignee, client, targets, matcherKind,
+        return new Policy(modes, actionTerms, publicAgent, assignee, client, targets, matcherKind,
                 notBefore, notAfter, inbox, List.copyOf(checked));
     }
 
@@ -681,7 +771,7 @@ public final class AccessSharing {
             }
             String s = ((jakarta.json.JsonString) v).getString().trim();
             if (left.equals("format")) {
-                out.add(com.ebremer.lws.acp.AcpEngine.mediaTypeEssence(s));
+                out.add(ResourceAttributes.mediaTypeEssence(s));
             } else if (!isAbsoluteUri(s)) {
                 throw Problem.badRequest("a " + left + " constraint's values are URIs");
             } else {

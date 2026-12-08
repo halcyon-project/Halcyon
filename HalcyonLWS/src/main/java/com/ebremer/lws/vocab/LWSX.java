@@ -25,6 +25,13 @@ public final class LWSX {
     /** The graph holding all ACP access control resources, policies and matchers. */
     public static final String ACP_GRAPH = "urn:lws:acp";
 
+    /**
+     * The graph holding every ODRL policy the storage enforces: each resource's own (served at
+     * {@code {resource}.acr} when the storage speaks ODRL), the storage root's seeded one, and those
+     * access grants install.
+     */
+    public static final String ODRL_GRAPH = "urn:lws:odrl";
+
     /** The graph holding notification subscriptions. */
     public static final String SUBSCRIPTION_GRAPH = "urn:lws:subscriptions";
 
@@ -40,6 +47,13 @@ public final class LWSX {
      * to it and the storage controller may see it.
      */
     public static final String SHARING_GRAPH = "urn:lws:sharing";
+
+    /**
+     * Every graph that is the server's own bookkeeping rather than a resource: never served, never
+     * enumerated, never readable through a query view, whatever a policy says.
+     */
+    public static final java.util.Set<String> INTERNAL_GRAPHS = java.util.Set.of(
+            SYSTEM_GRAPH, ACP_GRAPH, ODRL_GRAPH, SUBSCRIPTION_GRAPH, KEYS_GRAPH, SHARING_GRAPH);
 
     public static String getURI() {
         return NS;

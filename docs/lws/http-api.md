@@ -34,17 +34,17 @@ can never collide with one.
 | `{root}` and any container | `GET HEAD OPTIONS POST DELETE` | Container: listing, create-child, delete |
 | any data resource | `GET HEAD OPTIONS PUT PATCH DELETE` | Read, replace, patch, delete (`PATCH` only on JSON) |
 | `{resource}.meta` | `GET HEAD OPTIONS PATCH` | RFC 9264 linkset (`application/linkset+json`); changing its `up` moves the resource |
-| `{resource}.acr` | `GET HEAD OPTIONS PUT` | ACP access-control resource (`text/turtle`); requires `Control` |
+| `{resource}.acr` | `GET HEAD OPTIONS PUT` | The resource's own access control policy: an ODRL policy (`application/ld+json` or `text/turtle`) by default, an ACP access control resource (`text/turtle`) under `:LWSAccessControl "acp"`; requires control |
 | `{root}` with no `Accept`, a wildcard, `application/cid` or `application/lws+cid` | `GET HEAD` | Storage description; **public, no auth**. Naming a container format (`application/ld+json`, `lws+json`, `json`, `text/turtle`, `application/n-triples`, `application/n-quads`, `application/trig`, with or without a `profile`) reads the root container instead |
 | `/.description` | `GET HEAD OPTIONS` | The same description at a stable path; **public, no auth** |
-| `/.types/index` | `GET HEAD OPTIONS` | Paginated Type Index (ACP-filtered) |
+| `/.types/index` | `GET HEAD OPTIONS` | Paginated Type Index (authorization-filtered) |
 | `/.types/search` | `OPTIONS QUERY` | Type Search over a CNF filter. A **page link** of a result set additionally takes `GET HEAD` — it is a different URI, carrying the sealed filter |
 | `/.notifications/subscriptions` | `GET HEAD OPTIONS POST` | List own subscriptions; create one |
 | `/.notifications/subscriptions/{id}` | `GET HEAD OPTIONS DELETE` | Read/cancel a subscription (owner only) |
 | `/.access/requests` | `GET HEAD OPTIONS POST` | List/create ODRL access requests |
 | `/.access/requests/{id}` | `GET HEAD OPTIONS DELETE` | Read/cancel a request |
 | `/.access/grants` | `GET HEAD OPTIONS POST` | List/create access grants (create requires `Control`) |
-| `/.access/grants/{id}` | `GET HEAD OPTIONS DELETE` | Read a grant / revoke it (removes the ACP policy) |
+| `/.access/grants/{id}` | `GET HEAD OPTIONS DELETE` | Read a grant / revoke it (removes the policy it installed) |
 
 These three are **instance-wide**, not per storage — the embedded LWS authorization server, mounted at
 the host root when `:LWSAuthorizationServer` is on. All are anonymous: a client needs them before it
@@ -264,9 +264,21 @@ are advertised. Single representation — an `Accept` that does not admit `appli
 
 ### `{resource}.acr` — access-control resource
 
-The resource's ACP policy graph, as `text/turtle`. Both `GET` and `PUT` require **`Control`**. `PUT`
-replaces the policy (unparseable Turtle → `400`; mandatory conditional `428`/`412`). Single
-representation — non-`text/turtle` `Accept` → `406`. See [security.md](security.md).
+The resource's own policy, in the storage's policy language ([configuration.md](configuration.md#access-control)).
+Both `GET` and `PUT` require **control** (ODRL `grantUse`, ACP `acl:Control`), and `PUT` is mandatorily
+conditional (`428` without a validator, `412` on a stale one).
+
+- **ODRL (the default).** One ODRL policy, `id` `{resource}.acr`, every rule targeting the resource or the
+  asset collection it is the source of. `GET` serves the LWS ODRL access profile's JSON
+  (`application/ld+json`), or Turtle when the `Accept` names `text/turtle` and no JSON; anything else is
+  `406`. A resource with no policy of its own is shown one with no rules. `PUT` takes either
+  (`Content-Type` `application/ld+json`, `application/json` or `text/turtle`; another is `415`): malformed →
+  `400`; a term the storage cannot enforce, or a target outside the resource → `422`; a policy with no
+  rules removes the resource's own.
+- **ACP.** The resource's ACP policy graph, as `text/turtle`. `PUT` replaces the policy (unparseable Turtle →
+  `400`). Single representation — non-`text/turtle` `Accept` → `406`.
+
+See [security.md](security.md#authorization).
 
 ## Service endpoints
 
@@ -385,7 +397,7 @@ GET {site}/.well-known/oauth-protected-resource/W3Clws/3f2a…
 
 Both are authorization-filtered by construction: a resource another agent cannot read never appears, and
 `totalItems` is computed over the filtered view. See [architecture.md](architecture.md) for how this is
-made fast (candidate enumeration via the TDB2 quad index, then per-candidate ACP). Both paginate and set
+made fast (candidate enumeration via the TDB2 quad index, then a per-candidate authorization check). Both paginate and set
 `Cache-Control: private`.
 
 ### `/.notifications/subscriptions` and `/.access/*`
@@ -411,7 +423,7 @@ application installs an imaging implementation** (`IiifService`; Halcyon install
 A capability entry is a contract, so an uninstalled service is a plain `404`, not an advertised one.
 
 Requests are authorized like any other read: the identifier is confined to the storage (this is an
-image service, not an open proxy), and ACP `acl:Read` is demanded on the resource before a byte is
+image service, not an open proxy), and read is demanded on the resource before a byte is
 decoded. `GET` only (`HEAD` answers 405); responses are tiles (`image/jpeg`/`image/png`), tile
 metadata (`.ttl`/`.json` forms), or the `info.json` document.
 
@@ -424,7 +436,7 @@ Two conveniences on top of the bearer contract, both deliberately narrow:
   `Authorization` is never rewritten.
 - **The global `/iiif/` forwards.** Halcyon's legacy `/iiif/?iiif=…` servlet detects an image
   identity inside a configured storage and forwards to that storage's `.iiif`, so fixed-prefix
-  viewers (Zephyr) work unchanged; the ACP decision is always the storage's.
+  viewers (Zephyr) work unchanged; the authorization decision is always the storage's.
 
 ## Status codes
 
@@ -473,7 +485,7 @@ Other `Prefer` tokens are not honored (which the spec permits).
 
 | Header | Notes |
 |---|---|
-| `ETag` | Strong tags everywhere. Data resource = content digest; container = version counter, qualified by a digest of the members the caller may see when that is not all of them (a container too large to list exactly is qualified by the ACP epoch instead), so a policy change elsewhere leaves it alone; each page derived; each RDF variant carries its own marker (`-ttl`, `-nt`, `-nq`, `-trig`) while the three JSON labels share the document's tag, with or without the profile; linkset and ACR have independent tags. |
+| `ETag` | Strong tags everywhere. Data resource = content digest; container = version counter, qualified by a digest of the members the caller may see when that is not all of them (a container too large to list exactly is qualified by the policy epoch instead), so a policy change elsewhere leaves it alone; each page derived; each RDF variant carries its own marker (`-ttl`, `-nt`, `-nq`, `-trig`) while the three JSON labels share the document's tag, with or without the profile; linkset and ACR have independent tags. |
 | `Location` | On `201` creates and the `200` subscription create; on a `301` from a moved resource's previous URI. |
 | `Content-Location` | On the `200` of a move that renamed the resource: the new `.meta`. |
 | `Link` | rels: `https://www.w3.org/ns/lws#storage` (→ the canonical storage URI, on every GET/HEAD and on the 401), `type` (→ Container/DataResource), `linkset` (→ `{uri}.meta`), `acl` (→ `{uri}.acr`), `up` (→ parent), `describes`, and pagination `first`/`prev`/`next`/`last`. |
@@ -559,7 +571,7 @@ Negotiation runs **after** authorization and **before** the `304` path, so an un
 - Page links appear in `Link` headers only (never in the body): `first` (always, = the collection URI),
   and `prev`/`next`/`last` when they exist. The Type Index and Type Search emit only `first` + `next`.
 - Container listings are exact (accurate `totalItems`, and a `last` link) up to 2000 members; above that
-  the listing is bounded — it ACP-checks only the page window, reports the raw member count as
+  the listing is bounded — it authorization-checks only the page window, reports the raw member count as
   `totalItems`, and omits `last`. See [architecture.md](architecture.md).
 
 ## Worked examples

@@ -1,10 +1,13 @@
 package com.ebremer.lws.acp;
 
 import com.ebremer.lws.auth.AgentContext;
+import com.ebremer.lws.authz.AccessEngine;
+import com.ebremer.lws.authz.NewResource;
+import com.ebremer.lws.authz.Operation;
+import com.ebremer.lws.authz.ResourceAttributes;
 import com.ebremer.lws.store.LwsStore;
 import com.ebremer.lws.vocab.ACP;
 import com.ebremer.lws.vocab.LWS;
-import com.ebremer.lws.vocab.Terms;
 import com.ebremer.lws.vocab.LWSX;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -18,7 +21,6 @@ import org.apache.jena.rdf.model.RDFNode;
 import org.apache.jena.rdf.model.Resource;
 import org.apache.jena.rdf.model.ResourceFactory;
 import org.apache.jena.rdf.model.Statement;
-import org.apache.jena.vocabulary.RDF;
 
 /**
  * Decides what an agent may do to a resource.
@@ -50,8 +52,14 @@ import org.apache.jena.vocabulary.RDF;
  * <p>Reads go against the <em>raw</em> dataset. Asking the authorization-filtered
  * view whether you may read the graph that decides whether you may read graphs does
  * not terminate.
+ *
+ * <p>As an {@link AccessEngine} the four modes answer for the five operations: {@code acl:Read} is
+ * read, {@code acl:Append} is create, {@code acl:Control} is control, and {@code acl:Write} is
+ * modify — and delete, but only together with {@code acl:Append} on the container the resource
+ * leaves, since removing a resource rewrites that container's items. A create cannot be refined by
+ * what is created in ACP, so {@link #allowsCreate} is {@code acl:Append} on the container.
  */
-public final class AcpEngine {
+public final class AcpEngine implements AccessEngine {
 
     /** Refuse to follow a parent chain longer than this. */
     private static final int MAX_DEPTH = 256;
@@ -75,6 +83,9 @@ public final class AcpEngine {
      */
     private final Map<String, Set<AccessMode>> memo = new HashMap<>();
 
+    /** The same, as operations. */
+    private final Map<String, Set<Operation>> operations = new HashMap<>();
+
     public AcpEngine(LwsStore store) {
         this.store = store;
     }
@@ -91,6 +102,55 @@ public final class AcpEngine {
 
     public boolean allows(AgentContext ctx, String resourceUri, AccessMode mode) {
         return modes(ctx, resourceUri).contains(mode);
+    }
+
+    @Override
+    public Set<Operation> operations(AgentContext ctx, String resourceUri) {
+        Set<Operation> known = operations.get(resourceUri);
+        if (known == null) {
+            // Not computeIfAbsent: deciding delete asks about the parent, which may land here again.
+            known = toOperations(ctx, resourceUri);
+            operations.put(resourceUri, known);
+        }
+        return known;
+    }
+
+    @Override
+    public boolean allowsCreate(AgentContext ctx, String containerUri, NewResource created) {
+        return allows(ctx, containerUri, AccessMode.APPEND);
+    }
+
+    private Set<Operation> toOperations(AgentContext ctx, String resourceUri) {
+        Set<AccessMode> held = modes(ctx, resourceUri);
+        EnumSet<Operation> ops = EnumSet.noneOf(Operation.class);
+        if (held.contains(AccessMode.READ)) {
+            ops.add(Operation.READ);
+        }
+        if (held.contains(AccessMode.WRITE)) {
+            ops.add(Operation.MODIFY);
+            if (containerPermitsRemoval(ctx, resourceUri)) {
+                ops.add(Operation.DELETE);
+            }
+        }
+        if (held.contains(AccessMode.APPEND)) {
+            ops.add(Operation.CREATE);
+        }
+        if (held.contains(AccessMode.CONTROL)) {
+            ops.add(Operation.CONTROL);
+        }
+        return ops;
+    }
+
+    /**
+     * Whether the agent holds {@code acl:Append} on the container {@code resourceUri} is in, as
+     * removing it from that container's items requires. The storage root is in no container.
+     */
+    private boolean containerPermitsRemoval(AgentContext ctx, String resourceUri) {
+        Statement st = store.system().getProperty(ResourceFactory.createResource(resourceUri), LWSX.parent);
+        if (st == null || !st.getObject().isURIResource()) {
+            return true;
+        }
+        return allows(ctx, st.getObject().asResource().getURI(), AccessMode.APPEND);
     }
 
     private Set<AccessMode> compute(AgentContext ctx, String resourceUri) {
@@ -224,58 +284,29 @@ public final class AcpEngine {
             acp.listObjectsOfProperty(cn.asResource(), LWSX.allowedValue)
                     .forEach(v -> values.add(v.isLiteral() ? v.asLiteral().getString() : v.toString()));
             String actual = left == null ? null : switch (left.getString()) {
-                case "format" -> resourceFormat(target);
+                case "format" -> ResourceAttributes.format(store, target.getURI());
                 case "type" -> resourceType(target);
                 case "client" -> ctx.clientId();
                 default -> null;
             };
             if (actual == null || !(values.contains(actual)
-                    || (CONTAINER_FORMAT.equals(actual) && isContainer(target) && values.contains(EARLIER_CONTAINER_FORMAT)))) {
+                    || (ResourceAttributes.CONTAINER_FORMAT.equals(actual)
+                            && ResourceAttributes.isContainer(store, target.getURI())
+                            && values.contains(ResourceAttributes.EARLIER_CONTAINER_FORMAT)))) {
                 return false;
             }
         }
         return true;
     }
 
-    /**
-     * A resource's media type by essence; a container is served as JSON-LD in the LWS profile,
-     * {@code application/ld+json}.
-     */
-    private String resourceFormat(Resource target) {
-        Model g = store.raw().getNamedModel(target.getURI());
-        if (g.contains(target, RDF.type, LWS.Container)) {
-            return CONTAINER_FORMAT;
-        }
-        Statement f = g.getProperty(target, Terms.format);
-        if (f == null) {
-            f = g.getProperty(target, Terms.legacyMediaType);
-        }
-        return f == null ? null : mediaTypeEssence(f.getString());
-    }
-
-    /** A container's format: its representation is JSON-LD in the LWS profile. */
-    private static final String CONTAINER_FORMAT = "application/ld+json";
-
-    /** A container's format as the drafts before 23 November 2026 named it. */
-    private static final String EARLIER_CONTAINER_FORMAT = "application/lws+json";
-
-    private boolean isContainer(Resource target) {
-        return store.raw().getNamedModel(target.getURI()).contains(target, RDF.type, LWS.Container);
-    }
-
     /** The LWS type a resource's {@code rel="type"} link names. */
     private String resourceType(Resource target) {
         Model g = store.raw().getNamedModel(target.getURI());
-        if (g.contains(target, RDF.type, LWS.Container)) {
+        if (g.contains(target, org.apache.jena.vocabulary.RDF.type, LWS.Container)) {
             return LWS.Container.getURI();
         }
-        return g.contains(target, RDF.type, LWS.DataResource) ? LWS.DataResource.getURI() : null;
-    }
-
-    /** A media type's essence: type/subtype in lower case, parameters dropped (RFC 9110 8.3.1). */
-    public static String mediaTypeEssence(String mediaType) {
-        int semi = mediaType.indexOf(';');
-        return (semi < 0 ? mediaType : mediaType.substring(0, semi)).trim().toLowerCase(java.util.Locale.ROOT);
+        return g.contains(target, org.apache.jena.vocabulary.RDF.type, LWS.DataResource)
+                ? LWS.DataResource.getURI() : null;
     }
 
     private static java.time.Instant parseInstant(String lexical) {

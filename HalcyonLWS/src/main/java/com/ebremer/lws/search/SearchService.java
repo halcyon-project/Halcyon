@@ -1,7 +1,7 @@
 package com.ebremer.lws.search;
 
-import com.ebremer.lws.acp.AccessMode;
-import com.ebremer.lws.acp.AcpEngine;
+import com.ebremer.lws.authz.AccessEngine;
+import com.ebremer.lws.authz.Operation;
 import com.ebremer.lws.auth.AgentContext;
 import com.ebremer.lws.config.LwsStorageConfig;
 import com.ebremer.lws.json.LwsJson;
@@ -45,8 +45,8 @@ import org.apache.jena.vocabulary.RDF;
  * refuses that latitude to authorization, so the ACP check is always live.
  *
  * <p>The authorization decision is the same one the secured dataset used to make — a resource's
- * named graph <em>is</em> its URI, and {@code AcpEngine.allows(agent, uri, Read)} is precisely what
- * {@code AcpSecurityEvaluator} consulted — so enumerating raw and filtering explicitly yields an
+ * named graph <em>is</em> its URI, and {@code AccessEngine.allows(agent, uri, READ)} is precisely what
+ * {@code LwsSecurityEvaluator} consults — so enumerating raw and filtering explicitly yields an
  * identical result set, only without an ACP evaluation on every graph in the store.
  */
 public final class SearchService {
@@ -59,9 +59,9 @@ public final class SearchService {
     private final LwsStore store;
     private final LwsStorageConfig cfg;
     private final AgentContext agent;
-    private final AcpEngine acp;
+    private final AccessEngine acp;
 
-    public SearchService(LwsStore store, LwsStorageConfig cfg, AgentContext agent, AcpEngine acp) {
+    public SearchService(LwsStore store, LwsStorageConfig cfg, AgentContext agent, AccessEngine acp) {
         this.store = store;
         this.cfg = cfg;
         this.agent = agent;
@@ -102,7 +102,7 @@ public final class SearchService {
                 it.hasNext();) {
             Quad q = it.next();
             if (belongsHere(q.getGraph()) && q.getSubject().isURI()
-                    && acp.allows(agent, q.getSubject().getURI(), AccessMode.READ)) {
+                    && acp.allows(agent, q.getSubject().getURI(), Operation.READ)) {
                 return true;
             }
         }
@@ -140,7 +140,7 @@ public final class SearchService {
             for (String uri : candidateUris(dsg, sys, q)) {
                 // Authorization applied as a filter over the derived candidate set. A resource the
                 // agent may not read is dropped here, exactly as the secured dataset once hid it.
-                if (acp.allows(agent, uri, AccessMode.READ)) {
+                if (acp.allows(agent, uri, Operation.READ)) {
                     candidates.add(new Cand(uri, seqOf(sys, uri)));
                 }
             }

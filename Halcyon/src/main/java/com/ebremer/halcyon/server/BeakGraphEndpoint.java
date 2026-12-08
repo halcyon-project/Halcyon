@@ -2,8 +2,8 @@ package com.ebremer.halcyon.server;
 
 import com.ebremer.beakgraph.core.BeakGraph;
 import com.ebremer.beakgraph.pool.BeakGraphPool;
-import com.ebremer.lws.acp.AccessMode;
-import com.ebremer.lws.acp.AcpEngine;
+import com.ebremer.lws.authz.AccessControl;
+import com.ebremer.lws.authz.Operation;
 import com.ebremer.lws.auth.AgentContext;
 import com.ebremer.lws.config.LwsSettings;
 import com.ebremer.lws.config.LwsStorageConfig;
@@ -130,7 +130,7 @@ public final class BeakGraphEndpoint {
     private static LwsResource resolveReadable(String iri, AgentContext agent, LwsStorageConfig cfg) {
         LwsStore store = LwsStore.get();
         LwsResource r = store.read(() ->
-                new AcpEngine(store).allows(agent, iri, AccessMode.READ)
+                AccessControl.configured().engine(store).allows(agent, iri, Operation.READ)
                         ? new ResourceRegistry(store, cfg).find(iri).orElse(null)
                         : null);
         return (r == null || r.isContainer() || r.storageKey() == null) ? null : r;

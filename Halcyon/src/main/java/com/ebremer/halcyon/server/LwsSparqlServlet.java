@@ -30,17 +30,17 @@ import org.slf4j.LoggerFactory;
  * The query view and result serialization are the module's — see {@link LwsSparql}.
  *
  * <p><strong>Never the raw dataset.</strong> Every request queries the CALLER's
- * ACP-secured view ({@link LwsSparql#securedUnion}) — the signed-in session's CID URL,
+ * secured view ({@link LwsSparql#securedUnion}) — the signed-in session's CID URL,
  * or the public agent — so a query answers exactly what that agent's own LWS
- * {@code GET}s could fetch: the internal graphs (system, ACP, subscriptions, keys,
+ * {@code GET}s could fetch: the internal graphs (system, ACP, ODRL, subscriptions, keys,
  * sharing) are unconditionally invisible, and a resource the agent may not read is
- * not discoverable at all. The evaluator is built fresh per request; the ACP decision
- * is always live.
+ * not discoverable at all. Whichever access control the storage speaks (ACP or ODRL)
+ * decides, and the evaluator is built fresh per request, so the decision is always live.
  *
  * <p><strong>Read-only by construction, twice over</strong> (H1 discipline): the
  * request is parsed as a SPARQL <em>Query</em> — an update does not parse as one and
  * is answered 400 — and the secured view is itself read-only. The default graph is
- * served as the ACP-filtered UNION of the named graphs (see {@link LwsSparql#securedUnion}),
+ * served as the filtered UNION of the named graphs (see {@link LwsSparql#securedUnion}),
  * so a bare {@code ?s ?p ?o} is meaningful while {@code GRAPH ?g} still enumerates only
  * readable resources.
  *
@@ -140,8 +140,8 @@ public class LwsSparqlServlet extends HttpServlet {
         }
 
         LwsStore store = LwsStore.get();
-        // The caller's ACP-secured view, default graph served as the ACP-filtered union of the named
-        // graphs (see LwsSparql). Built fresh per request, per AcpSecurityEvaluator's contract.
+        // The caller's secured view, default graph served as the filtered union of the named
+        // graphs (see LwsSparql). Built fresh per request, per LwsSecurityEvaluator's contract.
         Dataset dataset = LwsSparql.securedUnion(store, agent);
 
         try {

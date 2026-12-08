@@ -71,7 +71,7 @@ class AccessGrantTargetTest {
         cfg = new LwsStorageConfig("/W3Clws", dir.resolve("content"), NamingPolicyType.UUID, SITE);
         // notify is null: nothing here reaches delivery, and a real one would add setup without
         // adding coverage (the same reasoning as AccessSharingRevokeTest).
-        sharing = new AccessSharing(store, cfg, null);
+        sharing = new AccessSharing(store, cfg, null, com.ebremer.lws.authz.AccessControl.ACP);
 
         store.write(() -> {
             ResourceRegistry reg = new ResourceRegistry(store, cfg);

@@ -37,8 +37,9 @@ namespace):
 
 | Property | Meaning |
 |---|---|
-| `:LWSStoreLocation` | Directory for the module's TDB2 (metadata + ACP + internal graphs). A path relative to the working directory or absolute. |
-| `:LWSOwner` | CID URL granted full `Read`/`Write`/`Append`/`Control` on the storage root, inherited to everything. Optional — see [Owner bootstrap](#owner-bootstrap). |
+| `:LWSStoreLocation` | Directory for the module's TDB2 (metadata + access control policies + internal graphs). A path relative to the working directory or absolute. |
+| `:LWSAccessControl` | Optional (default `"odrl"`). The policy language access control speaks, for every storage of the server: `"odrl"` — ODRL policies in the LWS ODRL access profile — or `"acp"` — Solid ACP. Anything else refuses to start. See [Access control](#access-control). |
+| `:LWSOwner` | **Required.** CID URL granted every operation on the storage root, inherited to everything. A storage without one refuses to start — see [Owner bootstrap](#owner-bootstrap). |
 | `:AllowedIssuer` / `:DeniedIssuer` | Optional, repeatable. Whole issuer URIs of the OpenID Providers that may vouch for an agent. Unset allows every provider a CID document names; denied wins over allowed. Reloadable without a restart. |
 | `:AllowedCidHost` / `:DeniedCidHost` | Optional, repeatable. Hosts that may serve the CID documents agents present, checked before any is fetched. Unset allows all. The older names `:AllowedWebIdHost` / `:DeniedWebIdHost` still count, with a deprecation warning. Reloadable without a restart. |
 | `:hasLWSStorage` | One blank node per storage. Repeat it to mount more storages. |
@@ -138,22 +139,54 @@ How it behaves, operationally:
 Removing the `HalcyonLWS-S3` dependency from `Halcyon/pom.xml` removes the AWS SDK from the
 classpath entirely; `:hasBackend [ a :S3 … ]` declarations are then refused at boot.
 
+## Access control
+
+```turtle
+<http://localhost> :LWSAccessControl "odrl" .   # the default; or "acp"
+```
+
+The setting chooses the policy language of every storage's access control ([security.md](security.md#authorization)):
+
+- **`"odrl"`** (the default) — ODRL 2.2 policies in the LWS ODRL access profile, kept in `urn:lws:odrl`. A
+  resource's own policy is served at `{resource}.acr` as the profile's JSON (`application/ld+json`) or as
+  Turtle; an access grant installs an ODRL `Agreement`.
+- **`"acp"`** — Solid Access Control Policies, kept in `urn:lws:acp`. A resource's access control resource is
+  served at `{resource}.acr` as Turtle; an access grant installs an ACP node.
+
+Read at startup. The two languages keep their policies apart and **only the configured one is enforced**:
+switching does not translate policies across. A store that has run in one language and is started in the
+other logs a warning naming how many of the other's policies it holds and that they are not enforced — the
+root's seeded policy is written afresh in the new language, but every other policy (each resource's own,
+each grant's) must be re-made in it, or the setting switched back. Deleting a resource purges, and a move
+renames, its policies in both languages, so nothing left from before a switch can come back into force at
+a reused URI.
+
+> **Upgrading a storage that ran ACP.** ODRL is the default since 7 December 2026. A deployment whose
+> policies were written in ACP — every ACR edited by hand or by the access editor, every outstanding access
+> grant — keeps them in force only with `:LWSAccessControl "acp"`.
+
 ## Owner bootstrap
 
-At storage initialization, `AcpBootstrap.seed()` writes the storage root's ACP access-control resource:
+At storage initialization, the storage root's policy is seeded in the configured language, idempotently —
+a root that already has one keeps it, so an owner's edits survive a restart:
 
-- **`:LWSOwner` set** → a policy grants that CID URL full `Read`/`Write`/`Append`/`Control`, applied both
-  to the root (`acp:accessControl`) and to all descendants (`acp:memberAccessControl`).
-- **`:LWSOwner` unset** → the same policy is granted to **any authenticated agent**
-  (`acp:AuthenticatedAgent`), and a warning is logged:
-  `no :LWSOwner set for … — granting full control to ANY authenticated agent`.
-- **Anonymous requests are never granted anything by the bootstrap.** Public access is a policy an owner
-  must add deliberately.
+- **ODRL** (`OdrlBootstrap.seed()`): the policy `{root}.acr` permits `read`, `modify`, `create`, `delete`
+  and `grantUse` over the root's asset collection — the root and everything in it — to `:LWSOwner`, and
+  the same to `acp:CreatorAgent`, so whoever creates a resource may do anything to it.
+- **ACP** (`AcpBootstrap.seed()`): the root ACR grants `:LWSOwner` full `Read`/`Write`/`Append`/`Control`,
+  applied both to the root (`acp:accessControl`) and to all descendants (`acp:memberAccessControl`), and
+  `acp:CreatorAgent` `Read`/`Write`/`Control` on what it creates.
 
-> **The seed runs once.** The root ACR is created only if it does not already exist, so setting
-> `:LWSOwner` *after* a storage has booted once has no retroactive effect — the wide-open root policy
-> from the first boot remains. To change the owner on an already-initialized storage, edit the root ACR
-> (`PUT {root}.acr`, requires `Control`) rather than the setting, or start from a fresh TDB2.
+**`:LWSOwner` is required.** A storage without one refuses to start (`UnownedStorageException`), because
+the alternative is a root policy granting full control — inherited by everything — to someone it cannot
+name. **Anonymous requests are never granted anything by the bootstrap.** Public access is a policy an
+owner must add deliberately.
+
+> **The seed runs once.** The root policy is created only if it does not already exist, so changing
+> `:LWSOwner` *after* a storage has booted has no retroactive effect. To change the owner on an
+> already-initialized storage, edit the root policy (`PUT {root}.acr`, requires control) rather than the
+> setting, or start from a fresh TDB2. (One exception: an ACP root seeded, before `:LWSOwner` was
+> required, with `acp:AuthenticatedAgent` as its owner is repaired to the configured owner at startup.)
 
 ## Keycloak
 
@@ -210,7 +243,7 @@ CID URL:
 
 | Mapper | Purpose |
 |---|---|
-| `webid` | Maps the user's `webid` attribute to a `webid` token claim. This becomes the agent identifier in ACP policies. The mapper, attribute and claim keep the Solid-OIDC name `webid`; the value is the user's CID URL. |
+| `webid` | Maps the user's `webid` attribute to a `webid` token claim. This becomes the agent identifier in access control policies. The mapper, attribute and claim keep the Solid-OIDC name `webid`; the value is the user's CID URL. |
 | `halcyon-audience` | Adds `https://localhost:8888` (the site) to the token's `aud`. Without it a token names no audience the storage covers and is rejected `401`. |
 
 Token endpoint (password grant, for scripts/tests):

@@ -23,8 +23,9 @@ conformant storage server inside Halcyon:
 Which revision of these drafts the code follows, and every deliberate divergence from it, is recorded
 in **[conformance.md](conformance.md)**.
 
-Authorization is **ACP** (Access Control Policy), enforced through Halcyon's in-house `jena-permissions`
-fork, with the agent's **CID URL** as the identifier in the data. An agent reaches a storage by
+Authorization speaks **ODRL** — ODRL 2.2 policies in the LWS ODRL access profile — by default, or
+**ACP** (Solid Access Control Policies) with `:LWSAccessControl "acp"`, enforced through Halcyon's
+in-house `jena-permissions` fork, with the agent's **CID URL** as the identifier in the data. An agent reaches a storage by
 exchanging an authentication credential for an access token at this instance's embedded authorization
 server, or — while `:LWSAcceptAuthenticationCredentials` is on — by presenting the credential
 directly.
@@ -69,14 +70,14 @@ a file into the folder and it appears as a resource within a second or two. See
 - Byte ranges on data resources (`206`/`416`)
 - JSON Patch, the patch format lws10-core requires, and JSON Merge Patch, on JSON resources and on linksets
 - Keyset pagination with opaque, HMAC-sealed cursors (`Link` headers only)
-- RFC 9264 linksets (`{resource}.meta`), ACP access-control resources (`{resource}.acr`)
+- RFC 9264 linksets (`{resource}.meta`), access-control resources (`{resource}.acr`): an ODRL policy, or an ACP ACR
 - Metadata enrichment from Halcyon's file readers (image dimensions, media type, …)
 - An embedded OAuth 2.0 authorization server: RFC 8414 metadata at
   `/.well-known/lws-configuration`, RFC 8693 token exchange, RFC 9068 `at+jwt` access tokens; each
   storage's RFC 9728 protected resource metadata, which every `401` points to
 - Webhook notifications signed with RFC 9421
 - Type Index / Type Search (HTTP `QUERY`), authorization-filtered by construction
-- ODRL access requests and grants that install/remove ACP policies
+- ODRL access requests and grants that install/remove policies (ODRL `Agreement`s, or ACP nodes)
 - RFC 9457 `application/problem+json` error bodies throughout
 
 ## Quick start
@@ -130,7 +131,7 @@ curl -sk "$SITE/W3Clws/" -H "Authorization: Bearer $TOK" -H "Accept: text/turtle
 | [conformance.md](conformance.md) | The specification baseline (which editor's drafts the code follows), what changed in that revision, every deliberate divergence, and the open items |
 | [configuration.md](configuration.md) | `settings.ttl` declarations, storage roots, TDB2 location, owner bootstrap, Keycloak protocol mappers, running |
 | [http-api.md](http-api.md) | The full HTTP contract: endpoints, methods, status codes, headers, media types, negotiation, pagination, worked examples |
-| [security.md](security.md) | Authentication (Keycloak, CID URLs, tokens, audience) and authorization (the ACP model, ACRs, access requests & grants) |
+| [security.md](security.md) | Authentication (Keycloak, CID URLs, tokens, audience) and authorization (ODRL and ACP, `.acr`, access requests & grants) |
 | [notifications.md](notifications.md) | Webhook subscriptions, delivery, retry/expiry, and RFC 9421 signature verification |
 | [architecture.md](architecture.md) | Module layout, TDB2 and content-store design, write atomicity, cursors, the `QUERY` method, per-request security evaluator |
 | [ui.md](ui.md) | The storage UIs: the `/storage` browser and the `/lwscontainers` container tree (protocol-cursor pagination, media-type filter, right-click access properties, and the media-binding-driven preview pane with the Zephyr viewer) |
@@ -141,7 +142,7 @@ curl -sk "$SITE/W3Clws/" -H "Authorization: Bearer $TOK" -H "Accept: text/turtle
 jena-permissions      halcyon-core
          \                 /
           \               /
-            HalcyonLWS          <- servlet + ACP + TDB2 + notifications + search
+            HalcyonLWS          <- servlet + ODRL/ACP + TDB2 + notifications + search
                  |
               Halcyon           <- Spring Boot app: registers the servlets, hosts the UI
 ```

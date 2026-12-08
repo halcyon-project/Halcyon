@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Who is making this request, as ACP needs to see them.
+ * Who is making this request, as access control (ACP or ODRL) needs to see them.
  *
  * <p>The agent is identified by a <strong>CID URL</strong> — a URI — not by a
  * Keycloak subject id or a username. That is what lws10-core requires ("This claim
@@ -13,7 +13,7 @@ import java.util.Objects;
  * thing in any storage, whereas one naming a Keycloak UUID means nothing outside the
  * realm that minted it.
  *
- * <p>One instance per request. It is handed to a fresh {@code AcpSecurityEvaluator}
+ * <p>One instance per request. It is handed to a fresh {@code LwsSecurityEvaluator}
  * for that request and never shared — see the note there about why a shared
  * evaluator would leak authorization decisions between users.
  */

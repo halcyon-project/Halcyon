@@ -1101,16 +1101,19 @@ public class LWSContainers extends BasePage {
     // --- The context-menu dialogs -------------------------------------------
 
     /**
-     * Admin view: WHO HAS ACCESS. Edits the resource's own Access Control
-     * Resource over the LWS API — the ACR is discovered from the resource's
-     * {@code Link rel="acl"}, read as Turtle with its entity tag, and written
-     * back with a conditional PUT. Halcyon-admin membership only selects this
-     * UI; the storage still demands {@code acl:Control} on the resource, and a
-     * refusal is rendered verbatim.
+     * Admin view: WHO HAS ACCESS. Edits the resource's own access control
+     * resource over the LWS API — discovered from the resource's
+     * {@code Link rel="acl"}, read with its entity tag, and written back with a
+     * conditional PUT. Halcyon-admin membership only selects this UI; the
+     * storage still demands control over the resource, and a refusal is
+     * rendered verbatim.
      *
-     * <p>The structured editor appears only when {@link AcrDoc} can represent
-     * the document faithfully; otherwise the raw Turtle is edited directly, so
-     * a rebuild can never silently drop a rule it did not understand.
+     * <p>Either policy language: the storage answers an ODRL storage's
+     * request with the profile's JSON and an ACP storage's with Turtle, and the
+     * rows are read and rebuilt by {@link OdrlDoc} or {@link AcrDoc} to match.
+     * The structured editor appears only when that can represent the document
+     * faithfully; otherwise the raw document is edited directly, so a rebuild
+     * can never silently drop a rule it did not understand.
      */
     private final class AccessEditorPanel extends Panel {
         private static final long serialVersionUID = 1L;
@@ -1120,6 +1123,8 @@ public class LWSContainers extends BasePage {
         private String aclUri;
         private String etag;
         private String rawTurtle = "";
+        /** The storage speaks ODRL: the document is the profile's JSON, and the rows mean ODRL actions. */
+        private boolean odrl;
         private boolean representable = true;
         private String error;
         private String message = "";
@@ -1133,6 +1138,7 @@ public class LWSContainers extends BasePage {
             load();
 
             add(new Label("target", uri));
+            add(new Label("previewKind", odrl ? "Current policy (ODRL, JSON)" : "Current document (Turtle)"));
             add(new Label("error", new PropertyModel<>(this, "error")) {
                 private static final long serialVersionUID = 1L;
 
@@ -1164,6 +1170,11 @@ public class LWSContainers extends BasePage {
                 }
             };
             form.add(simple);
+            // The columns, in the storage's own terms.
+            simple.add(new Label("hWrite", odrl ? "Modify + delete" : "Write"));
+            simple.add(new Label("hAppend", odrl ? "Create" : "Append"));
+            simple.add(new Label("hControl", odrl ? "Control (grantUse)" : "Control"));
+            simple.add(new Label("hMembers", odrl ? "This + contents" : "Contents"));
 
             ListView<AcrDoc.Row> list = new ListView<AcrDoc.Row>("rows", rows) {
                 private static final long serialVersionUID = 1L;
@@ -1243,6 +1254,13 @@ public class LWSContainers extends BasePage {
                     setVisible(!representable);
                 }
             };
+            advanced.add(new Label("rawNote", odrl
+                    ? "These rules use ODRL features the simple editor cannot show (prohibitions,"
+                            + " constraints, refinements, conflict strategies, use). Edit the policy's JSON"
+                            + " directly — the storage validates it on save."
+                    : "These rules use ACP features the simple editor cannot show (deny, noneOf,"
+                            + " client/issuer/VC matchers, validity windows). Edit the Turtle directly — the"
+                            + " storage validates it on save."));
             advanced.add(new TextArea<>("raw", new PropertyModel<>(this, "rawTurtle")));
             form.add(advanced);
 
@@ -1259,7 +1277,10 @@ public class LWSContainers extends BasePage {
             add(new Label("preview", new PropertyModel<>(this, "rawTurtle")));
         }
 
-        /** Read the ACR: follow {@code rel="acl"}, GET Turtle, parse into rows. */
+        /**
+         * Read the access control resource: follow {@code rel="acl"}, GET it — an ODRL storage
+         * answers with the profile's JSON, an ACP one with Turtle — and parse it into rows.
+         */
         private void load() {
             error = null;
             LwsClient c = client();
@@ -1267,7 +1288,7 @@ public class LWSContainers extends BasePage {
             if (aclUri == null) {
                 aclUri = uri + LwsStorageConfig.ACR_SUFFIX;
             }
-            LwsClient.Text t = c.getText(aclUri, "text/turtle");
+            LwsClient.Text t = c.getText(aclUri, "application/ld+json, text/turtle;q=0.9");
             rows.clear();
             if (!t.ok()) {
                 error = t.status() == 0 ? t.body()
@@ -1278,6 +1299,19 @@ public class LWSContainers extends BasePage {
             }
             etag = t.etag();
             rawTurtle = t.body() == null ? "" : t.body();
+            odrl = t.contentType() != null && t.contentType().toLowerCase(java.util.Locale.ROOT).contains("json");
+            if (odrl) {
+                try (var reader = jakarta.json.Json.createReader(new StringReader(rawTurtle))) {
+                    jakarta.json.JsonObject doc = reader.readObject();
+                    rawTurtle = pretty(doc);
+                    AcrDoc.Parsed parsed = OdrlDoc.parse(com.ebremer.lws.odrl.OdrlJson.read(doc, aclUri), uri);
+                    representable = parsed.representable();
+                    rows.addAll(parsed.rows());
+                } catch (RuntimeException ex) {
+                    representable = false;
+                }
+                return;
+            }
             try {
                 var m = ModelFactory.createDefaultModel();
                 RDFDataMgr.read(m, new StringReader(rawTurtle), aclUri, Lang.TURTLE);
@@ -1289,13 +1323,20 @@ public class LWSContainers extends BasePage {
             }
         }
 
-        /** PUT the edit back, conditionally on the entity tag that was read. */
+        /** PUT the edit back, conditionally on the entity tag that was read, in the storage's language. */
         private void save() {
-            String turtle = representable
-                    ? AcrDoc.turtle(AcrDoc.build(aclUri, uri, rows))
-                    : rawTurtle;
-            LwsClient.Result r = client().put(aclUri, "text/turtle",
-                    turtle.getBytes(StandardCharsets.UTF_8), etag);
+            String doc;
+            if (odrl) {
+                doc = representable
+                        ? pretty(com.ebremer.lws.odrl.OdrlJson.write(OdrlDoc.build(aclUri, uri, rows)))
+                        : rawTurtle;
+            } else {
+                doc = representable
+                        ? AcrDoc.turtle(AcrDoc.build(aclUri, uri, rows))
+                        : rawTurtle;
+            }
+            LwsClient.Result r = client().put(aclUri, odrl ? "application/ld+json" : "text/turtle",
+                    doc.getBytes(StandardCharsets.UTF_8), etag);
             if (r.ok()) {
                 load();
                 message = "Saved.";
@@ -1305,6 +1346,15 @@ public class LWSContainers extends BasePage {
             } else {
                 message = problem(r);
             }
+        }
+
+        private static String pretty(jakarta.json.JsonObject doc) {
+            java.io.StringWriter w = new java.io.StringWriter();
+            try (var jw = jakarta.json.Json.createWriterFactory(
+                    java.util.Map.of(jakarta.json.stream.JsonGenerator.PRETTY_PRINTING, true)).createWriter(w)) {
+                jw.writeObject(doc);
+            }
+            return w.toString().trim();
         }
     }
 

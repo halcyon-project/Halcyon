@@ -88,7 +88,7 @@ class MirrorMoveTest {
         store = ctor.newInstance(dir.resolve("tdb2").toString());
         cfg = new LwsStorageConfig("/W3ClwsSlash", disk, NamingPolicyType.SLUG, SITE);
         mirror = new MirrorContentStore(disk);
-        notify = new Notifications(store, cfg);
+        notify = new Notifications(store, cfg, com.ebremer.lws.authz.AccessControl.ACP);
         moves = new MoveHandler(store, cfg, mirror, notify, EnumSet.allOf(ResourceType.class));
 
         // root ─┬─ src/ ─┬─ a.txt
@@ -462,7 +462,8 @@ class MirrorMoveTest {
     }
 
     private static MoveHandler.Authority all() {
-        return new MoveHandler.Authority(uri -> EnumSet.allOf(AccessMode.class),
+        return new MoveHandler.Authority(uri -> EnumSet.allOf(com.ebremer.lws.authz.Operation.class),
+                (container, created) -> true,
                 (mode, what) -> Problem.forbidden(what));
     }
 

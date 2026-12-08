@@ -6,7 +6,7 @@ exceptions: **every byte they show arrived over HTTP through `LwsClient`**
 user's own bearer token. The pages have no privileged path to the store —
 they are ordinary LWS clients that happen to run in the same JVM, so a bug
 that would break a third-party agent breaks them too, visibly, and what a
-listing shows is exactly what ACP grants *that* user.
+listing shows is exactly what access control grants *that* user.
 
 | Page | Path | Access |
 |---|---|---|
@@ -44,17 +44,21 @@ Every tree item carries a context menu with one entry, and what it opens
 depends on who you are:
 
 - **Admins (the `admin` group) get the access editor.** It edits the item's
-  own ACP Access Control Resource strictly over the API: `HEAD` the resource
-  → follow `Link rel="acl"` → `GET {uri}.acr` as Turtle with its entity tag →
+  own access control resource strictly over the API: `HEAD` the resource
+  → follow `Link rel="acl"` → `GET {uri}.acr` with its entity tag →
   edit → conditional `PUT` (`If-Match`), so a concurrent policy change
-  answers 412 and the dialog reloads rather than clobbering. Being a Halcyon
-  admin only selects this UI — the storage still demands `acl:Control`, and a
-  403 is rendered verbatim. The structured rows (agent × Read/Write/Append/
-  Control × this-item/contents) appear only when the `AcrDoc` translator can
-  rebuild the document *faithfully*; anything richer (`acp:deny`, `noneOf`,
-  client/issuer/VC matchers, validity windows) drops the dialog to raw
-  Turtle, because a lossy rewrite of an access document is a security bug,
-  not a rendering glitch.
+  answers 412 and the dialog reloads rather than clobbering. It asks for the
+  ODRL profile's JSON or Turtle, and the answer says which language the
+  storage speaks: an ODRL policy (JSON, read by `OdrlDoc`) or an ACP ACR
+  (Turtle, read by `AcrDoc`). Being a Halcyon admin only selects this UI —
+  the storage still demands control, and a 403 is rendered verbatim. The
+  structured rows (agent × Read/Write/Append/Control × this-item/contents;
+  under ODRL read / modify+delete / create / grantUse × the item / its asset
+  collection) appear only when the translator can rebuild the document
+  *faithfully*; anything richer (ODRL prohibitions, constraints, refinements,
+  conflict strategies; ACP `acp:deny`, `noneOf`, client/issuer/VC matchers,
+  validity windows) drops the dialog to the raw document, because a lossy
+  rewrite of an access document is a security bug, not a rendering glitch.
 - **Everyone else files an access request.** The dialog POSTs an ODRL
   `AccessRequest` (actions read/modify/create/delete, the user's CID URL as
   assignee, the resource as target) to the storage's DataSharingService
@@ -182,6 +186,7 @@ someone else changed meanwhile is refused (412) rather than silently lost.
 |---|---|
 | HTTP client (token, negotiation, `Link` cursors, conditional PUT, streaming) | `com.ebremer.halcyon.lws.LwsClient` |
 | ACP ACR ⇄ editor-row translation, with the faithfulness guard | `com.ebremer.halcyon.lws.AcrDoc` |
+| ODRL policy ⇄ editor-row translation, with the same guard | `com.ebremer.halcyon.lws.OdrlDoc` |
 | Relay whitelist + text heuristic (code side of the media layer) | `com.ebremer.halcyon.lws.PreviewKind` |
 | Zephyr media wrapper | `com.ebremer.halcyon.lws.ZephyrMediaPanel` |
 | Monaco code editor with LWS save (the `vg:MonacoEditor` component) | `com.ebremer.halcyon.lws.CodeEditorMediaPanel` |

@@ -1,6 +1,5 @@
 package com.ebremer.lws.store;
 
-import com.ebremer.lws.acp.AcrStore;
 import com.ebremer.lws.config.LwsSettings;
 import com.ebremer.lws.config.LwsStorageConfig;
 import com.ebremer.lws.scan.LwsMetadataScanner;
@@ -211,7 +210,7 @@ public final class MirrorReconciler {
                     return false;   // moved, re-created, or back on disk since the survey
                 }
                 reg.remove(e.uri());
-                AcrStore.purge(store, e.uri());
+                com.ebremer.lws.authz.AccessControl.purge(store, e.uri());
                 return true;
             });
             if (removed) {

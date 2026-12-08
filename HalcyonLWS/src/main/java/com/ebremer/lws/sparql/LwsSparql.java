@@ -1,9 +1,9 @@
 package com.ebremer.lws.sparql;
 
-import com.ebremer.lws.acp.AcpEngine;
-import com.ebremer.lws.acp.AcpSecuredDatasetGraph;
-import com.ebremer.lws.acp.AcpSecurityEvaluator;
 import com.ebremer.lws.auth.AgentContext;
+import com.ebremer.lws.authz.AccessControl;
+import com.ebremer.lws.authz.LwsSecuredDatasetGraph;
+import com.ebremer.lws.authz.LwsSecurityEvaluator;
 import com.ebremer.lws.store.LwsStore;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -22,24 +22,25 @@ import org.apache.jena.sparql.core.DatasetGraph;
 import org.apache.jena.sparql.core.DatasetGraphWrapper;
 
 /**
- * SPARQL over the W3C LWS store, ACP-filtered to a given agent — the reusable engine a host exposes
- * as a SPARQL endpoint.
+ * SPARQL over the W3C LWS store, authorization-filtered to a given agent — the reusable engine a host
+ * exposes as a SPARQL endpoint. Filtered by the configured access control, ACP or ODRL
+ * ({@link AccessControl}), exactly as the agent's own LWS requests are.
  *
- * <p>Everything here is pure Jena plus the module's own ACP/store machinery: it depends on neither
+ * <p>Everything here is pure Jena plus the module's own access control and store machinery: it depends on neither
  * how a host authenticates the agent (bearer, session, …) nor how it routes the endpoint. The host
  * resolves the {@link AgentContext} and owns the HTTP surface; this owns the query view and result
  * serialization. (The module deliberately does not <em>route</em> a SPARQL endpoint — SPARQL is not
  * an LWS surface — so this is offered as a reusable helper, not a mounted service.)
  *
- * <p><strong>Never the raw store.</strong> Both views are the CALLER's ACP-secured view
- * ({@link AcpSecuredDatasetGraph}): a query answers exactly what that agent's own LWS {@code GET}s
- * could fetch, the internal graphs (system, ACP, subscriptions, keys, sharing) are unconditionally
- * invisible, and a resource the agent may not read is not discoverable at all. The evaluator is
- * built fresh per call, per {@link AcpSecurityEvaluator}'s one-instance-per-request contract, so the
- * ACP decision is always live.
+ * <p><strong>Never the raw store.</strong> Both views are the CALLER's secured view
+ * ({@link LwsSecuredDatasetGraph}): a query answers exactly what that agent's own LWS {@code GET}s
+ * could fetch, the internal graphs (system, ACP, ODRL, subscriptions, keys, sharing) are
+ * unconditionally invisible, and a resource the agent may not read is not discoverable at all. The
+ * evaluator is built fresh per call, per {@link LwsSecurityEvaluator}'s one-instance-per-request
+ * contract, so the decision is always live.
  *
  * <p>{@link #secured} exposes the named graphs (query with {@code GRAPH ?g {…}}); {@link #securedUnion}
- * additionally serves the default graph as the ACP-filtered union of them, so a bare {@code ?s ?p ?o}
+ * additionally serves the default graph as the filtered union of them, so a bare {@code ?s ?p ?o}
  * is meaningful in a store where every resource is its own named graph and nothing lives in the
  * default graph.
  */
@@ -48,26 +49,26 @@ public final class LwsSparql {
     private LwsSparql() {
     }
 
-    /** The caller's ACP-secured view of the store, as a {@link DatasetGraph}. */
-    public static AcpSecuredDatasetGraph securedGraph(LwsStore store, AgentContext agent) {
-        return new AcpSecuredDatasetGraph(store.raw().asDatasetGraph(),
-                new AcpSecurityEvaluator(agent, new AcpEngine(store)));
+    /** The caller's secured view of the store, as a {@link DatasetGraph}. */
+    public static LwsSecuredDatasetGraph securedGraph(LwsStore store, AgentContext agent) {
+        return new LwsSecuredDatasetGraph(store.raw().asDatasetGraph(),
+                new LwsSecurityEvaluator(agent, AccessControl.configured().engine(store)));
     }
 
-    /** The caller's ACP-secured view as a queryable {@link Dataset} (named graphs). */
+    /** The caller's secured view as a queryable {@link Dataset} (named graphs). */
     public static Dataset secured(LwsStore store, AgentContext agent) {
         return DatasetFactory.wrap(securedGraph(store, agent));
     }
 
     /**
-     * The caller's ACP-secured view, with the default graph served as the ACP-filtered UNION of the
+     * The caller's secured view, with the default graph served as the filtered UNION of the
      * named graphs. In this store nothing lives in the default graph (every resource is its own
      * named graph), so a bare {@code ?s ?p ?o} would otherwise always be empty; the union keeps it
      * meaningful, while {@code GRAPH ?g} still enumerates only readable resources.
      */
     public static Dataset securedUnion(LwsStore store, AgentContext agent) {
-        AcpSecuredDatasetGraph secured = securedGraph(store, agent);
-        // Built over the secured view, never the base — so the union is the ACP-filtered union.
+        LwsSecuredDatasetGraph secured = securedGraph(store, agent);
+        // Built over the secured view, never the base — so the union is the filtered union.
         DatasetGraph queryable = new DatasetGraphWrapper(secured) {
             @Override
             public Graph getDefaultGraph() {

@@ -11,11 +11,11 @@ import org.danekja.java.util.function.serializable.SerializableSupplier;
 /**
  * The LWS store as the SIGNED-IN CALLER's dataset: every consumer of LWS
  * metadata on the Wicket side (the Images list, Graph3D's LWS mode, …) goes
- * through this — the caller's own ACP-secured view, never the raw store, so a
+ * through this — the caller's own secured view, never the raw store, so a
  * query answers exactly what that agent's LWS {@code GET}s could fetch and
- * the internal graphs (ACP, system, keys) do not exist to be found.
+ * the internal graphs (policies, system, keys) do not exist to be found.
  *
- * <p>Built FRESH per call, per {@code AcpSecurityEvaluator}'s
+ * <p>Built FRESH per call, per {@code LwsSecurityEvaluator}'s
  * one-instance-per-request contract — which is also why the supplier form
  * exists: vandegraph's {@code SelectDataProvider} re-resolves its dataset
  * through the supplier after page-store serialization, and every resolution
@@ -31,7 +31,7 @@ public final class LwsDatasets {
         return LwsDatasets::secured;
     }
 
-    /** The caller's ACP-secured view of the LWS store, fresh for this call. */
+    /** The caller's secured view of the LWS store, fresh for this call. */
     public static Dataset secured() {
         return LwsSparql.secured(LwsStore.get(), currentAgent());
     }
