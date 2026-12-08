@@ -16,6 +16,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -222,6 +223,135 @@ class CidOidcLoginTest {
                 cidUrl, mint(cidUrl, "n"), "the-refresh-token", base, base + "/token", "halcyon-local");
         // A still-valid id_token must not trigger a refresh (leave the token endpoint unset).
         assertEquals(current, CidOidcLogin.freshTokens(current, Set.of("127.0.0.1")));
+    }
+
+    // --- issuer-first: no CID URL to type; the provider's token names it ---------------------
+
+    /** A login whose deployment explicitly trusts the loopback OP ({@code :AllowedIssuer}). */
+    private CidOidcLogin trusting() {
+        return new CidOidcLogin("halcyon-local", REDIRECT, false, Set.of("127.0.0.1"))
+                .withTrust(() -> TrustPolicy.forIssuers(List.of(base), List.of()), null);
+    }
+
+    @Test
+    void issuerLoginsOffersOnlyExplicitlyAllowedIssuers() throws IOException {
+        start(true);
+        assertEquals(List.of(), login.issuerLogins(), "an allow-all deployment offers no provider");
+        assertEquals(List.of(base), trusting().issuerLogins());
+        CidOidcLogin denied = new CidOidcLogin("halcyon-local", REDIRECT, false, Set.of("127.0.0.1"))
+                .withTrust(() -> TrustPolicy.forIssuers(List.of(base), List.of(base)), null);
+        assertEquals(List.of(), denied.issuerLogins(), "a denied issuer is never offered");
+    }
+
+    @Test
+    void beginAtIssuerRefusesWhenNoIssuerIsConfigured() throws IOException {
+        start(true);
+        assertThrows(CidOidcLogin.CidLoginException.class, () -> login.beginAtIssuer(base));
+    }
+
+    @Test
+    void beginAtIssuerRefusesAnIssuerThisDeploymentDoesNotOffer() throws IOException {
+        start(true);
+        assertThrows(CidOidcLogin.CidLoginException.class,
+                () -> trusting().beginAtIssuer("https://op.elsewhere.example"));
+        assertThrows(CidOidcLogin.CidLoginException.class, () -> trusting().beginAtIssuer("not a url"));
+    }
+
+    @Test
+    void beginAtIssuerBuildsAPkceRedirectWithNoCidUrl() throws IOException {
+        start(true);
+        Redirect r = trusting().beginAtIssuer(base + "/");   // normalised: one trailing slash dropped
+        assertTrue(r.authorizationUrl().startsWith(base + "/authorize?"), r.authorizationUrl());
+        assertTrue(r.authorizationUrl().contains("client_id=halcyon-local"));
+        assertTrue(r.authorizationUrl().contains("code_challenge_method=S256"));
+        assertEquals(null, r.pending().cidUrl(), "the CID URL is learnt from the ID Token");
+        assertEquals(base, r.pending().issuer());
+    }
+
+    @Test
+    void issuerFirstCompletesToTheCidUrlTheIdTokenAsserts() throws IOException {
+        String cidUrl = start(true);
+        CidOidcLogin t = trusting();
+        Redirect r = t.beginAtIssuer(base);
+        String idToken = mint(cidUrl, r.pending().nonce());
+        setTokenResponse(idToken);
+
+        CidOidcLogin.Tokens result = t.complete(r.pending(), "the-code", r.pending().state());
+        assertEquals(cidUrl, result.cidUrl());
+        assertEquals(idToken, result.idToken());
+        assertEquals(base, result.issuer());
+    }
+
+    @Test
+    void issuerFirstAcceptsAWebIdClaimWhenSubIsOpaque() throws IOException {
+        String cidUrl = start(true);
+        CidOidcLogin t = trusting();
+        Redirect r = t.beginAtIssuer(base);
+        setTokenResponse(mintWithWebid("9f77772d-e810-47d0-89ec-403b2d174493", cidUrl, r.pending().nonce()));
+        assertEquals(cidUrl, t.complete(r.pending(), "the-code", r.pending().state()).cidUrl());
+    }
+
+    @Test
+    void issuerFirstRejectsATokenThatAssertsNoCidUrl() throws IOException {
+        start(true);
+        CidOidcLogin t = trusting();
+        Redirect r = t.beginAtIssuer(base);
+        setTokenResponse(mint("9f77772d-e810-47d0-89ec-403b2d174493", r.pending().nonce()));
+        assertThrows(CidOidcLogin.CidLoginException.class,
+                () -> t.complete(r.pending(), "the-code", r.pending().state()));
+    }
+
+    @Test
+    void issuerFirstRejectsACidUrlWhoseDocumentNamesNoProvider() throws IOException {
+        String cidUrl = start(false);
+        CidOidcLogin t = trusting();
+        Redirect r = t.beginAtIssuer(base);
+        setTokenResponse(mint(cidUrl, r.pending().nonce()));
+        assertThrows(CidOidcLogin.CidLoginException.class,
+                () -> t.complete(r.pending(), "the-code", r.pending().state()));
+    }
+
+    @Test
+    void issuerFirstRejectsACidUrlWhoseDocumentNamesAnotherProvider() throws IOException {
+        // The provider may only vouch for identifiers that name it: a CID URL whose document names
+        // some other OP is somebody else's, whatever this OP's token says.
+        start(true);
+        String other = base + "/cid-other";
+        String doc = "<" + other + "> <https://www.w3.org/ns/did#service> [ "
+                + "a <https://www.w3.org/ns/lws#OpenIdProvider> ; "
+                + "<https://www.w3.org/ns/did#serviceEndpoint> <https://op.elsewhere.example> ] .";
+        server.createContext("/cid-other", ex -> respond(ex, doc, "text/turtle"));
+        CidOidcLogin t = trusting();
+        Redirect r = t.beginAtIssuer(base);
+        setTokenResponse(mint(other, r.pending().nonce()));
+        CidOidcLogin.CidLoginException e = assertThrows(CidOidcLogin.CidLoginException.class,
+                () -> t.complete(r.pending(), "the-code", r.pending().state()));
+        assertTrue(e.getMessage().contains("does not name"), e.getMessage());
+    }
+
+    @Test
+    void issuerFirstStillChecksTheNonceAndTheClient() throws IOException {
+        String cidUrl = start(true);
+        CidOidcLogin t = trusting();
+        Redirect r = t.beginAtIssuer(base);
+        setTokenResponse(mint(cidUrl, "a-different-nonce"));
+        assertThrows(CidOidcLogin.CidLoginException.class,
+                () -> t.complete(r.pending(), "the-code", r.pending().state()));
+        setTokenResponse(mint(cidUrl, r.pending().nonce(), "some-other-client"));
+        assertThrows(CidOidcLogin.CidLoginException.class,
+                () -> t.complete(r.pending(), "the-code", r.pending().state()));
+    }
+
+    @Test
+    void issuerFirstAppliesTheCidHostPolicy() throws IOException {
+        String cidUrl = start(true);
+        CidOidcLogin t = new CidOidcLogin("halcyon-local", REDIRECT, false, Set.of("127.0.0.1"))
+                .withTrust(() -> TrustPolicy.forIssuers(List.of(base), List.of()),
+                        () -> TrustPolicy.forHosts(List.of(), List.of("127.0.0.1")));
+        Redirect r = t.beginAtIssuer(base);
+        setTokenResponse(mint(cidUrl, r.pending().nonce()));
+        assertThrows(CidOidcLogin.CidLoginException.class,
+                () -> t.complete(r.pending(), "the-code", r.pending().state()));
     }
 
     // --- fixtures -------------------------------------------------------------------------
