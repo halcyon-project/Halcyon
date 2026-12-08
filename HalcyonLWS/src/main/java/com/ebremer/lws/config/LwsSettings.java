@@ -67,6 +67,7 @@ public final class LwsSettings {
     private final boolean setLinkset;
     private final boolean authorizationServerEnabled;
     private final long accessTokenLifetimeSeconds;
+    private final int reconcileThreads;
     private final boolean acceptAuthenticationCredentials;
     private final boolean legacyChallenge;
     private final String userDataStoragePath;
@@ -87,6 +88,8 @@ public final class LwsSettings {
         this.setLinkset = readBoolean(m, "LWSSetLinkset", false);
         this.authorizationServerEnabled = readBoolean(m, "LWSAuthorizationServer", true);
         this.accessTokenLifetimeSeconds = readLong(m, "LWSAccessTokenLifetime", 300L);
+        this.reconcileThreads = (int) Math.max(1L,
+                Math.min(MAX_RECONCILE_THREADS, readLong(m, "LWSReconcileThreads", 1L)));
         this.acceptAuthenticationCredentials =
                 readBoolean(m, "LWSAcceptAuthenticationCredentials", true);
         this.legacyChallenge = readBoolean(m, "LWSLegacyChallenge", true);
@@ -300,6 +303,22 @@ public final class LwsSettings {
      */
     public long accessTokenLifetimeSeconds() {
         return accessTokenLifetimeSeconds;
+    }
+
+    /** The most files a reconcile pass may hash at once, whatever {@code :LWSReconcileThreads} says. */
+    public static final long MAX_RECONCILE_THREADS = 32;
+
+    /**
+     * How many files a disk-mirror reconcile pass hashes at once ({@code MirrorReconciler}).
+     *
+     * <p>From {@code :LWSReconcileThreads}, default 1 (one after another, as before), at most
+     * {@link #MAX_RECONCILE_THREADS}. Adopting a file means reading all of it for its SHA-256 entity
+     * tag, so a pass over a large tree is bound by one reader's throughput; a RAID or network volume
+     * often serves several readers far faster than one. More threads read the volume harder — on a
+     * volume other services share, that is their cost.
+     */
+    public int reconcileThreads() {
+        return reconcileThreads;
     }
 
     /**

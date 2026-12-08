@@ -65,21 +65,33 @@ public final class MirrorReconciler {
     private final ContentStore content;
     private final String base;      // cfg.baseUri() + "/"
     private final String owner;     // adopted resources' owner, or null to inherit the parent's policy
+    private final int threads;      // files hashed at once by one pass; 1 = one after another
 
+    /** The periodic and startup pass: owner and hashing threads from {@code settings.ttl}. */
     public MirrorReconciler(LwsStore store, LwsStorageConfig cfg, MirrorContentStore mirror,
             ContentStore content) {
-        this(store, cfg, mirror, content, LwsSettings.get().owner());
+        this(store, cfg, mirror, content, LwsSettings.get().owner(), LwsSettings.get().reconcileThreads());
     }
 
     /** @param owner the CID URL adopted resources are created and owned by, or null */
     public MirrorReconciler(LwsStore store, LwsStorageConfig cfg, MirrorContentStore mirror,
             ContentStore content, String owner) {
+        this(store, cfg, mirror, content, owner, 1);
+    }
+
+    /**
+     * @param owner   the CID URL adopted resources are created and owned by, or null
+     * @param threads how many files to hash at once (see {@code adoptAll}); below 1 means 1
+     */
+    public MirrorReconciler(LwsStore store, LwsStorageConfig cfg, MirrorContentStore mirror,
+            ContentStore content, String owner, int threads) {
         this.store = store;
         this.cfg = cfg;
         this.mirror = mirror;
         this.content = content;
         this.base = cfg.baseUri() + "/";
         this.owner = owner;
+        this.threads = Math.max(1, threads);
     }
 
     /** A registered mirror resource, keyed by its storage key (its path under the mount). */
@@ -229,19 +241,20 @@ public final class MirrorReconciler {
         //    same-size overwrite (an in-place edit that keeps the byte count) bumps the mtime but not
         //    the size, so the size-only check alone would silently miss it on this periodic pass —
         //    only the real-time watcher's modify event would have caught it. mtime closes that gap.
+        List<Runnable> adoptions = new ArrayList<>();
         for (var en : s.files().entrySet()) {
             String rel = en.getKey();
             FileInfo fi = en.getValue();
             long diskMtime = fi.mtime().toEpochMilli();
             Idx idx = index.get(rel);
             if (idx == null) {
-                adoptFile(rel, fi, false);
+                adoptions.add(() -> adoptFile(rel, fi, false));
             } else if (idx.mtime() == 0L && idx.size() == fi.size()) {
                 // Grandfather an entry adopted before mtime was tracked: same size as the size-only
                 // check already trusted, so stamp its mtime once instead of re-hashing the whole tree.
                 stampMtimeOnly(rel, diskMtime);
             } else if (idx.size() != fi.size() || idx.mtime() != diskMtime) {
-                adoptFile(rel, fi, true);
+                adoptions.add(() -> adoptFile(rel, fi, true));
             } else if (typeUpgradeable(idx.mediaType(), rel)) {
                 // Adopted before the name→type mapping existed, so the record says
                 // application/octet-stream for a format the name identifies
@@ -249,8 +262,69 @@ public final class MirrorReconciler {
                 // disk is the source of truth in this storage, and the type is a
                 // fact about the file. The fresh type/etag flow to listings and
                 // every media-type-driven consumer downstream.
-                adoptFile(rel, fi, true);
+                adoptions.add(() -> adoptFile(rel, fi, true));
             }
+        }
+        adoptAll(adoptions);
+    }
+
+    /**
+     * Run the file adoptions — each hashes one whole file, then registers it in its own write
+     * transaction — {@code threads} at a time.
+     *
+     * <p>Hashing is a pass's whole cost, and the files are read independently, so on a volume that
+     * serves several readers faster than one, N at once go up to N times as fast. Nothing else
+     * changes: the registrations still queue for TDB2's single writer, and each still re-checks the
+     * disk and the index inside its own transaction (the class note), so the outcome is the one a
+     * one-by-one pass would reach. Directories were adopted before any file, so every parent is there.
+     *
+     * <p>The workers are never interrupted. An interrupt landing in TDB2's file I/O closes the
+     * dataset's channel for every thread, so a failure, or the pass's own thread being interrupted
+     * (shutdown), only stops new files from starting; the ones in hand finish. The first failure is
+     * rethrown once the workers are done, as it would have ended a sequential pass.
+     */
+    private void adoptAll(List<Runnable> adoptions) {
+        if (threads <= 1 || adoptions.size() <= 1) {
+            adoptions.forEach(Runnable::run);
+            return;
+        }
+        java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicReference<RuntimeException> failure =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(
+                Math.min(threads, adoptions.size()), r -> {
+                    Thread t = new Thread(r, "lws-reconcile-" + cfg.urlPath() + "-" + seq.incrementAndGet());
+                    t.setDaemon(true);
+                    return t;
+                });
+        for (Runnable adoption : adoptions) {
+            pool.execute(() -> {
+                if (stop.get()) {
+                    return;
+                }
+                try {
+                    adoption.run();
+                } catch (RuntimeException e) {
+                    if (failure.compareAndSet(null, e)) {
+                        stop.set(true);
+                    }
+                }
+            });
+        }
+        pool.shutdown();    // no new work; the queue drains (or is skipped once stop is set)
+        try {
+            while (!pool.awaitTermination(1, java.util.concurrent.TimeUnit.MINUTES)) {
+                // a pass over a large tree takes hours: keep waiting
+            }
+        } catch (InterruptedException e) {
+            stop.set(true);     // start no more; the files in hand finish on their own
+            Thread.currentThread().interrupt();
+            return;
+        }
+        RuntimeException e = failure.get();
+        if (e != null) {
+            throw e;
         }
     }
 
