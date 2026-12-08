@@ -204,6 +204,22 @@ crucially — must **assert the typed CID URL**, as its `sub` or a Solid-OIDC `w
 login is refused. The seated session identity is that CID URL, matchable in ACP exactly like a presented
 LWS credential.
 
+**Issuer-first: signing in without a CID URL.** Someone new cannot type a CID URL they do not have yet —
+an lws-authn Keycloak mints it from the account it creates at their *first* sign-in (through CILogon, a
+SAML federation or a local account), and it is an opaque user id nobody could guess. So `/cid-login`
+also offers a **Sign in with …** button for each provider `settings.ttl` explicitly trusts
+(`:AllowedIssuer`; `CidOidcLogin.issuerLogins()`), and `/cid-login?issuer=…` starts the same
+Authorization-Code + PKCE login at that provider with no CID URL (`beginAtIssuer`). The callback validates
+the ID Token exactly as above (signature, `iss`, `nonce`, `exp`, `aud`/`azp`), and only then learns the
+CID URL from it — its `sub`, else a `webid` claim — and accepts it only if that CID document names *this*
+provider as an `lws:OpenIdProvider` (with `:AllowedCidHost`/`:DeniedCidHost` applied as to a typed CID
+URL). That is the same binding in the other order — there the CID document names the provider and the
+provider asserts the CID URL; here the provider asserts the CID URL and its document names the provider
+— and the same check `LwsOidcVerifier` makes of a presented credential. A deployment with no
+`:AllowedIssuer` offers no button and refuses `?issuer=`: "start a login at whatever issuer a link
+names" would make the storage a launcher for providers nobody chose. Once signed in, the Account page
+shows the person's CID URL, and an access request (or the owner's access editor) takes it from there.
+
 Authorization Code is OAuth's, not LWS's, so it needs a `client_id` at the OP. Two ways to get one,
 configured in the same `lws-oidc.json`:
 
