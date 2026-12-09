@@ -87,13 +87,13 @@
         <java.version>25</java.version>
         <maven.compiler.release>25</maven.compiler.release>
         <exec.longClasspath>true</exec.longClasspath>
-        <springboot.version>4.1.2</springboot.version>
+        <springboot.version>4.2.0</springboot.version>
 	<resteasy.version>6.2.15.Final</resteasy.version>
         <!-- Must equal the jetty.version in spring-boot-dependencies:${springboot.version}.
              This pins only some Jetty modules (see dependencyManagement); the rest
              (http2, alpn, session, websocket) follow Boot's BOM. A mismatch mixes
              Jetty versions and breaks HTTP/2 - browsers see a reset connection. -->
-        <jetty.version>12.1.14</jetty.version>
+        <jetty.version>12.1.15</jetty.version>
         <jena.version>6.2.0</jena.version>
         <wicket.ver>10.9.1</wicket.ver>
         <beakgraph.version>0.20.0</beakgraph.version>
@@ -109,11 +109,11 @@
         <twelvemonkeys.version>3.13.1</twelvemonkeys.version>
         <cygnus.version>0.1.0-SNAPSHOT</cygnus.version>
         <vandegraph.version>0.2.0</vandegraph.version>
-        <!-- MCP server (module HalcyonMCP). Pin discipline: 2.0.x patches only;
+        <!-- MCP server (module HalcyonMCP). Pin discipline: 2.1.x patches only;
              a minor/major gets its own review (the MCP SDK moves fast and the
              transport-provider override in HalcyonMcpAutoConfiguration tracks
              Spring AI's own auto-config shape). -->
-        <spring-ai.version>2.0.2</spring-ai.version>
+        <spring-ai.version>2.1.0</spring-ai.version>
         <!-- S3 backend (module HalcyonLWS-S3). BOM-managed; the sync client rides
              the default apache-client. -->
         <awssdk.version>2.48.3</awssdk.version>
