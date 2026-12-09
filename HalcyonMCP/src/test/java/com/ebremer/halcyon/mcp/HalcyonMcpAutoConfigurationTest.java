@@ -109,15 +109,49 @@ class HalcyonMcpAutoConfigurationTest {
     }
 
     @Test
-    void callerAwareTransportProviderReplacesTheStockOne() {
-        // MCP-2: our provider (with the caller context extractor) must exist
-        // under the same conditions as Spring AI's own — whose bean is
-        // @ConditionalOnMissingBean and therefore backs off to this one.
-        runner.withPropertyValues("spring.ai.mcp.server.protocol=STREAMABLE")
-                .run(ctx -> assertNotNull(
-                        ctx.getBean(org.springframework.ai.mcp.server.webmvc.transport
-                                .WebMvcStreamableServerTransportProvider.class),
-                        "the caller-aware streamable transport provider must be auto-configured"));
+    @SuppressWarnings("unchecked")
+    void theStockStreamableTransportIsCustomizedWithTheCallerExtractor() {
+        // MCP-2: Spring AI builds the transport; ours only adds the caller
+        // extractor to its builder. Remove the customizer bean and this fails.
+        runner.withConfiguration(AutoConfigurations.of(
+                        org.springframework.ai.mcp.server.common.autoconfigure
+                                .McpServerJsonMapperAutoConfiguration.class,
+                        org.springframework.ai.mcp.server.webmvc.autoconfigure
+                                .McpServerStreamableHttpWebMvcAutoConfiguration.class))
+                .withPropertyValues("spring.ai.mcp.server.protocol=STREAMABLE")
+                .run(ctx -> {
+                    assertNotNull(ctx.getBean(org.springframework.ai.mcp.server.webmvc.transport
+                                    .WebMvcStreamableServerTransportProvider.class),
+                            "Spring AI's streamable transport provider must be auto-configured");
+                    var customizer = (org.springframework.ai.mcp.customizer.McpServerCustomizer<
+                            org.springframework.ai.mcp.server.webmvc.transport
+                                    .WebMvcStreamableServerTransportProvider.Builder>)
+                            ctx.getBean("halcyonMcpCallerContext");
+                    var builder = org.mockito.Mockito.mock(org.springframework.ai.mcp.server.webmvc
+                                    .transport.WebMvcStreamableServerTransportProvider.Builder.class,
+                            org.mockito.Mockito.RETURNS_SELF);
+                    customizer.customize(builder);
+                    org.mockito.Mockito.verify(builder).contextExtractor(HalcyonMcpAutoConfiguration.CALLER);
+                });
+    }
+
+    @Test
+    void theCallerExtractorCarriesOnlyTheFilterVerifiedCaller() {
+        McpCaller alice = new McpCaller(new com.ebremer.lws.auth.AgentContext(
+                "https://localhost:8888/user/alice#me", "cli", "iss", List.of()), "alice-token");
+        var http = org.mockito.Mockito.mock(jakarta.servlet.http.HttpServletRequest.class);
+        var request = org.mockito.Mockito.mock(org.springframework.web.servlet.function.ServerRequest.class);
+        org.mockito.Mockito.when(request.servletRequest()).thenReturn(http);
+
+        org.mockito.Mockito.when(http.getAttribute(McpBearerAuthFilter.CALLER_ATTRIBUTE)).thenReturn(alice);
+        assertEquals(alice, HalcyonMcpAutoConfiguration.CALLER.extract(request)
+                        .get(McpBearerAuthFilter.CALLER_ATTRIBUTE),
+                "the verified caller rides the transport context");
+
+        org.mockito.Mockito.when(http.getAttribute(McpBearerAuthFilter.CALLER_ATTRIBUTE)).thenReturn(null);
+        assertEquals(io.modelcontextprotocol.common.McpTransportContext.EMPTY,
+                HalcyonMcpAutoConfiguration.CALLER.extract(request),
+                "no verified caller, no caller in the context");
     }
 
     @Test

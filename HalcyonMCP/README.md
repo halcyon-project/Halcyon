@@ -146,18 +146,21 @@ and instructions just fall back to defaults).
 
 - **Protocol: `STREAMABLE` is the supported transport.** MCP-2's per-call
   principal plumbing (the transport-context extractor) is wired only onto the
-  streamable provider (`HalcyonMcpAutoConfiguration.CallerAwareTransport`,
-  conditioned on the streamable-enabled condition). Under
-  `spring.ai.mcp.server.protocol=STATELESS` that override backs off and the
+  streamable provider (`HalcyonMcpAutoConfiguration.halcyonMcpCallerContext`,
+  a `McpServerCustomizer` of its builder). Under
+  `spring.ai.mcp.server.protocol=STATELESS` that customizer does not apply and the
   stock transport runs *without* the extractor — so no `McpCaller` reaches the
   tools and every data tool **fails closed** (`McpCallers.require` refuses).
   That is safe (never fail-open) but means STATELESS is effectively unusable
-  until the same extractor is wired onto the stateless provider — a small,
+  until the same extractor is wired onto the stateless provider (one more
+  `McpServerCustomizer<WebMvcStatelessServerTransport.Builder>`) — a small,
   known follow-up, not a redesign. Keep the default `STREAMABLE`.
-- **Version pin.** `spring-ai.version` (root pom) is pinned to `2.0.0`; take
-  2.0.x patches freely, but a minor/major gets its own review — the MCP SDK
-  moves quickly and `CallerAwareTransport` deliberately mirrors Spring AI's own
-  auto-config bean shape, which is the thing most likely to shift.
+- **Version pin.** `spring-ai.version` (root pom) is pinned to `2.1.0`, with
+  Spring Boot 4.2.0, which it is built against; take 2.1.x patches freely, but
+  a minor/major gets its own review — the MCP SDK moves quickly. Since 2.1
+  Halcyon no longer copies Spring AI's transport bean (it customizes the stock
+  one), so the review is about the customizer hook and the SDK's
+  `McpTransportContextExtractor`, not a mirrored bean shape.
 - **AOT / native image — unverified.** The reactor carries the GraalVM
   `native-maven-plugin`, but this module has not been built native. Two things
   a native build must account for and that a JVM build hides: the `@Tool`

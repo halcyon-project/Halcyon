@@ -3,31 +3,23 @@ package com.ebremer.halcyon.mcp;
 import com.ebremer.halcyon.server.utils.HalcyonSettings;
 import com.ebremer.lws.auth.CredentialChain;
 import io.modelcontextprotocol.common.McpTransportContext;
-import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.server.McpTransportContextExtractor;
 import java.util.Map;
-import org.springframework.ai.mcp.server.common.autoconfigure.McpServerAutoConfiguration;
-import org.springframework.ai.mcp.server.common.autoconfigure.McpServerStdioDisabledCondition;
-import org.springframework.ai.mcp.server.common.autoconfigure.properties.McpServerStreamableHttpProperties;
-import org.springframework.ai.mcp.server.webmvc.autoconfigure.McpServerStreamableHttpWebMvcAutoConfiguration;
+import org.springframework.ai.mcp.customizer.McpServerCustomizer;
 import org.springframework.ai.mcp.server.webmvc.transport.WebMvcStreamableServerTransportProvider;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Conditional;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.http.MediaType;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.RouterFunctions;
 import org.springframework.web.servlet.function.ServerRequest;
 import org.springframework.web.servlet.function.ServerResponse;
-import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Contributes Halcyon's MCP tools — and the authentication in front of them —
@@ -48,15 +40,24 @@ import tools.jackson.databind.json.JsonMapper;
  * ({@code spring.ai.mcp.server.streamable-http.mcp-endpoint}), so the guard
  * and the guarded can never disagree about where {@code /mcp} is.
  *
- * <p>Runs {@code before} the Spring AI streamable-HTTP auto-configuration
- * because MCP-2 replaces its transport-provider bean (which is
- * {@code @ConditionalOnMissingBean}) with an identical one that additionally
- * carries a context extractor — the SDK's supported way to hand the
+ * <p>The transport itself stays Spring AI's; MCP-2 only customizes its
+ * builder with a context extractor — the SDK's supported way to hand the
  * filter-verified caller to tool invocations wherever they execute.
  */
-@AutoConfiguration(before = McpServerStreamableHttpWebMvcAutoConfiguration.class)
-@EnableConfigurationProperties(McpServerStreamableHttpProperties.class)
+@AutoConfiguration
 public class HalcyonMcpAutoConfiguration {
+
+    /**
+     * MCP-2: copies the {@link com.ebremer.lws.auth.AgentContext} that
+     * {@link McpBearerAuthFilter} verified and stashed on the HTTP request
+     * into the SDK's transport context, or yields an empty context when the
+     * request carries none.
+     */
+    static final McpTransportContextExtractor<ServerRequest> CALLER = request -> {
+        Object c = request.servletRequest().getAttribute(McpBearerAuthFilter.CALLER_ATTRIBUTE);
+        return c == null ? McpTransportContext.EMPTY
+                : McpTransportContext.create(Map.of(McpBearerAuthFilter.CALLER_ATTRIBUTE, c));
+    };
 
     @Bean
     public ToolCallbackProvider halcyonMcpTools(ObjectProvider<HalcyonSparqlService> sparqlExecutor,
@@ -150,44 +151,17 @@ public class HalcyonMcpAutoConfiguration {
     }
 
     /**
-     * MCP-2: the streamable transport, rebuilt exactly as Spring AI's own
-     * auto-configuration builds it (same properties, same JSON mapper, same
-     * conditions — that bean is {@code @ConditionalOnMissingBean} and backs
-     * off to this one) plus the one thing it lacks: a
-     * {@link McpTransportContextExtractor} that copies the filter-verified
-     * {@link com.ebremer.lws.auth.AgentContext} from the HTTP request into
-     * the SDK's transport context. That context rides the exchange to the
-     * tool invocation — which the server may run OFF the servlet thread, so
-     * a thread-local would be luck; this is the supported carrier. Tools
-     * read it through {@link McpCallers#require} and refuse without it.
+     * MCP-2: puts {@link #CALLER} on the streamable transport. Spring AI's
+     * own auto-configuration builds the transport (its properties, its
+     * MCP-specific JSON mapper) and applies every customizer of the builder
+     * before {@code build()}. The transport context then rides the exchange
+     * to the tool invocation — which the server may run OFF the servlet
+     * thread, so a thread-local would be luck; this is the supported
+     * carrier. Tools read it through {@link McpCallers#require} and refuse
+     * without it.
      */
-    @Configuration(proxyBeanMethods = false)
-    @Conditional({McpServerStdioDisabledCondition.class,
-        McpServerAutoConfiguration.EnabledStreamableServerCondition.class})
-    static class CallerAwareTransport {
-
-        @Bean
-        public WebMvcStreamableServerTransportProvider webMvcStreamableServerTransportProvider(
-                ObjectProvider<JsonMapper> jsonMapper,
-                McpServerStreamableHttpProperties properties) {
-            McpTransportContextExtractor<ServerRequest> caller = request -> {
-                Object c = request.servletRequest()
-                        .getAttribute(McpBearerAuthFilter.CALLER_ATTRIBUTE);
-                return c == null ? McpTransportContext.EMPTY
-                        : McpTransportContext.create(
-                                Map.of(McpBearerAuthFilter.CALLER_ATTRIBUTE, c));
-            };
-            WebMvcStreamableServerTransportProvider.Builder builder =
-                    WebMvcStreamableServerTransportProvider.builder()
-                            .jsonMapper(new JacksonMcpJsonMapper(
-                                    jsonMapper.getIfAvailable(() -> JsonMapper.builder().build())))
-                            .mcpEndpoint(properties.getMcpEndpoint())
-                            .disallowDelete(properties.isDisallowDelete())
-                            .contextExtractor(caller);
-            if (properties.getKeepAliveInterval() != null) {
-                builder.keepAliveInterval(properties.getKeepAliveInterval());
-            }
-            return builder.build();
-        }
+    @Bean
+    public McpServerCustomizer<WebMvcStreamableServerTransportProvider.Builder> halcyonMcpCallerContext() {
+        return builder -> builder.contextExtractor(CALLER);
     }
 }
