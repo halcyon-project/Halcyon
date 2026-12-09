@@ -132,11 +132,9 @@
               removed), leaving it behind broke the build outright.
             -->
             <plugin>
-                <!-- The reactor root pins no surefire version, and the default binding does not
-                     run JUnit 5. Pin a version that detects the junit-platform engine. -->
+                <!-- Version from the reactor root (F1); only the executions are this module's. -->
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
-                <version>3.5.2</version>
                 <executions>
                     <execution>
                         <id>default-test</id>
