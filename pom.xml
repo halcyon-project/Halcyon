@@ -104,7 +104,15 @@
         <titanium-json-ld.ver>1.7.0</titanium-json-ld.ver>
         <dcm4che.ver>5.34.3</dcm4che.ver>
         <dcm2rdf.version>1.4.0</dcm2rdf.version>
-        <shiro.version>2.1.0</shiro.version>
+        <shiro.version>2.2.1</shiro.version>
+        <!-- Security floor for Bouncy Castle, which arrives through Shiro's crypto-hash
+             (argon2/bcrypt) and pac4j-oidc. Shiro 2.2.1 still asks for 1.84;
+             CVE-2026-8763 and CVE-2026-13506 are fixed only in 1.85. -->
+        <bouncycastle.version>1.87</bouncycastle.version>
+        <!-- One version for every pac4j module: jakartaee-pac4j 8.0.4 would
+             otherwise bring pac4j-jakartaee 6.5.9 next to pac4j-core 6.7.1.
+             6.4.1+ fixes CVE-2026-40458 (CSRF); 6.7.1 is built on Spring 7.1. -->
+        <pac4j.version>6.7.1</pac4j.version>
         <jts.version>1.20.0</jts.version>
         <twelvemonkeys.version>3.13.1</twelvemonkeys.version>
         <cygnus.version>0.1.0-SNAPSHOT</cygnus.version>
@@ -254,6 +262,31 @@
                 <groupId>com.github.ben-manes.caffeine</groupId>
                 <artifactId>caffeine</artifactId>
                 <version>${caffeine.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.bouncycastle</groupId>
+                <artifactId>bcprov-jdk18on</artifactId>
+                <version>${bouncycastle.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.bouncycastle</groupId>
+                <artifactId>bcpkix-jdk18on</artifactId>
+                <version>${bouncycastle.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.bouncycastle</groupId>
+                <artifactId>bcutil-jdk18on</artifactId>
+                <version>${bouncycastle.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.pac4j</groupId>
+                <artifactId>pac4j-core</artifactId>
+                <version>${pac4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.pac4j</groupId>
+                <artifactId>pac4j-jakartaee</artifactId>
+                <version>${pac4j.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.projectlombok</groupId>
