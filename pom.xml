@@ -134,19 +134,14 @@
         <native-maven-plugin.version>1.1.2</native-maven-plugin.version>
         <jpackage-maven-plugin.version>1.7.4</jpackage-maven-plugin.version>
         <jcommander.version>3.0</jcommander.version>
-        <log4j-api.version>2.26.0</log4j-api.version>
-        <commons-lang3.version>3.20.0</commons-lang3.version>
-        <lombok.version>1.18.40</lombok.version>
-        <caffeine.version>3.1.8</caffeine.version>
+        <!-- Lombok stays pinned only for its provided scope (dependencyManagement below); keep
+             it equal to spring-boot-dependencies' lombok.version. Caffeine, commons-lang3 and
+             log4j are managed by the Boot BOM. -->
+        <lombok.version>1.18.48</lombok.version>
     </properties>
     
     <dependencyManagement>
         <dependencies>
-            <dependency>
-                <groupId>org.apache.logging.log4j</groupId>
-                <artifactId>log4j-api</artifactId>
-                <version>${log4j-api.version}</version>
-            </dependency>
             <dependency>
                 <groupId>org.apache.commons</groupId>
                 <artifactId>commons-pool2</artifactId>
@@ -194,11 +189,6 @@
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
-            <dependency>
-                <groupId>org.apache.commons</groupId>
-                <artifactId>commons-lang3</artifactId>
-                <version>${commons-lang3.version}</version>
-            </dependency>            
             <dependency>
                 <groupId>org.apache.jena</groupId>
                 <artifactId>apache-jena-libs</artifactId>
@@ -257,11 +247,6 @@
                 <groupId>org.apache.jena</groupId>
                 <artifactId>jena-fuseki-main</artifactId>
                 <version>${jena.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>com.github.ben-manes.caffeine</groupId>
-                <artifactId>caffeine</artifactId>
-                <version>${caffeine.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.bouncycastle</groupId>

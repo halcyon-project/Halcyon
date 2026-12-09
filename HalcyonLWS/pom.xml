@@ -104,11 +104,10 @@
 
         <!-- Unit tests for the pure logic that a live-server harness cannot pin down cheaply:
              the ACP mode algebra, slug sanitisation, content negotiation, media-type mapping.
-             JUnit 5; surefire is pinned below since the reactor configures none. -->
+             JUnit Jupiter, version from the Spring Boot BOM like every other module. -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
-            <version>5.11.4</version>
             <scope>test</scope>
         </dependency>
 
